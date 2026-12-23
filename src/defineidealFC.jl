@@ -94,7 +94,9 @@ This function defines the "ideal" frame connection result from a simulation.
 That is to say, for a simulated BasicSMLD structure `smld` with `track_id` field
 populated to indicate emitter membership of localizations, this function will
 generate an "ideal" FC result which combines all blinking events that appeared
-with frame gaps less than `max_frame_gap` of one another.  Note that for very
+within `max_frame_gap` frames of one another.  A localization with `track_id == 0`
+(SMLMData's "unlinked", for example a false detection) belongs to no emitter and stays
+on its own.  An empty `smld` is returned as is.  Note that for very
 high duty cycles, multiple blinking events might be mistakingly combined by
 this method (i.e., if the emitter blinks back on within `max_frame_gap` frames
 of its previous blink).  Note that localizations are not allowed to be
@@ -114,10 +116,18 @@ function defineidealFC(smld::BasicSMLD{T,E};
                        max_frame_gap::Int = 5) where {T, E<:SMLMData.AbstractEmitter}
     _check_2d(smld, "defineidealFC")
     emitters = smld.emitters
+    isempty(emitters) && return smld, smld
 
-    # Initialize connectID from track_id
+    # Initialize connectID from track_id; each unlinked localization (track_id 0) gets
+    # an ID of its own.
     connectID = [e.track_id for e in emitters]
     maxID = maximum(connectID)
+    for i in eachindex(connectID)
+        if connectID[i] == 0
+            maxID += 1
+            connectID[i] = maxID
+        end
+    end
 
     # Get unique datasets
     datasets = unique(e.dataset for e in emitters)
