@@ -11,7 +11,7 @@ Frame-connection for single-molecule localization microscopy: linking localizati
 
 ```julia
 using Pkg
-Pkg.add("SMLMFrameConnection")
+Pkg.add(["SMLMFrameConnection", "SMLMData"])
 ```
 
 ## Quick Start
@@ -91,7 +91,7 @@ Connected localizations are combined using maximum likelihood estimation (MLE) w
 ## Example
 
 ```julia
-using SMLMFrameConnection
+using SMLMFrameConnection, SMLMData   # SMLMData provides the camera, emitter and SMLD types
 
 # Create camera (pixel_ranges, pixel_size in μm)
 cam = IdealCamera(1:512, 1:512, 0.1)
@@ -130,7 +130,7 @@ Combines emitters with the same `track_id` within a dataset. `track_id` 0 (unlin
 ```julia
 smld_connected, smld_combined = defineidealFC(smld; max_frame_gap=5)
 ```
-For simulated data where `track_id` contains ground-truth emitter IDs. Validates frame-connection performance against known truth.
+For simulated data where `track_id` contains ground-truth emitter IDs (0, unlinked, stays on its own). Validates frame-connection performance against known truth.
 
 ## Algorithm Reference
 

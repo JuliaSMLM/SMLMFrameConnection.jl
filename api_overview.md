@@ -28,7 +28,7 @@ Combines emitters sharing the same `track_id` within a dataset using the MLE wei
 ```julia
 (smld_connected, smld_combined) = defineidealFC(smld::BasicSMLD; max_frame_gap::Int=5)
 ```
-For simulated data where `track_id` indicates ground-truth emitter ID. Useful for validation/benchmarking.
+For simulated data where `track_id` indicates ground-truth emitter ID (0, unlinked, stays on its own). Useful for validation/benchmarking.
 
 ## Types
 

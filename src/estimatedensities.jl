@@ -11,16 +11,13 @@ Estimate local emitter densities for clusters in `smld` and `clusterdata`.
 # Description
 The initial local densities `initial_density` around each pre-cluster present in
 `smld`/`clusterdata` are estimated based on the local density of pre-clusters
-throughout the entire set of data as well as some of the rate parameters
-provided in `params`.
+in the same dataset as well as some of the rate parameters provided in `params`.
+Datasets are kept apart because localizations are linked only within one, and the
+same emitters imaged again in another dataset are not additional emitters.
 """
 function estimatedensities(smld::BasicSMLD{T,E},
     clusterdata::Vector{Matrix{Float64}},
     params::ParamStruct) where {T, E<:SMLMData.AbstractEmitter}
-
-    # Define some new parameters.
-    dutycycle = params.k_on / (params.k_on + params.k_off + params.k_bleach)
-    nclusters = length(clusterdata)
 
     # Get max frame from n_frames or from emitters
     if smld.n_frames > 0
@@ -28,6 +25,23 @@ function estimatedensities(smld::BasicSMLD{T,E},
     else
         maxframe = maximum(e.frame for e in smld.emitters)
     end
+
+    datasets = [c[1, 7] for c in clusterdata]   # a pre-cluster lies in one dataset
+    initial_density = zeros(length(clusterdata))
+    for ds in unique(datasets)
+        inds = findall(==(ds), datasets)
+        initial_density[inds] = _dataset_densities(clusterdata[inds], params, maxframe)
+    end
+
+    return initial_density
+end
+
+# Local emitter density around each pre-cluster of one dataset.
+function _dataset_densities(clusterdata::Vector{Matrix{Float64}}, params::ParamStruct,
+                            maxframe::Int)
+    # Define some new parameters.
+    dutycycle = params.k_on / (params.k_on + params.k_off + params.k_bleach)
+    nclusters = length(clusterdata)
 
     # If only one cluster is present, we should return an answer right away and stop.
     if nclusters == 1

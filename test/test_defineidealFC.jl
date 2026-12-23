@@ -94,4 +94,29 @@ include("test_helpers.jl")
         # Should be compressed to 1, 2 (not 100, 200)
         @test track_ids == [1, 2]
     end
+
+    @testset "unlinked localizations (track_id 0) stay on their own" begin
+        # Three false detections, two datasets, and one emitter seen twice.
+        emitters = [
+            make_emitter(1.0, 1.0, 1), make_emitter(3.0, 3.0, 2),
+            make_emitter(5.0, 5.0, 1; dataset = 2),
+            make_emitter(2.0, 2.0, 1; track_id = 7), make_emitter(2.0, 2.0, 2; track_id = 7),
+        ]
+        connected, combined = defineidealFC(make_test_smld(emitters; n_frames = 2, n_datasets = 2))
+        @test sort([(e.x, e.photons) for e in combined.emitters]) ==
+              [(1.0, 1000.0), (2.0, 2000.0), (3.0, 1000.0), (5.0, 1000.0)]
+        ids = [e.track_id for e in connected.emitters]
+        @test sort(unique(ids)) == 1:4
+        @test ids[4] == ids[5]
+    end
+
+    @testset "empty input and track IDs far apart" begin
+        connected, combined = defineidealFC(BasicSMLD(Emitter2DFit{Float64}[], make_test_camera(), 10, 1))
+        @test isempty(connected.emitters) && isempty(combined.emitters)
+
+        emitters = [make_emitter(1.0, 1.0, 1; track_id = 2^61),
+                    make_emitter(3.0, 3.0, 1; track_id = 5)]
+        connected, _ = defineidealFC(make_test_smld(emitters))
+        @test [e.track_id for e in connected.emitters] == [2, 1]
+    end
 end

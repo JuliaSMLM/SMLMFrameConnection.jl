@@ -98,7 +98,8 @@ with frame gaps less than `max_frame_gap` of one another.  Note that for very
 high duty cycles, multiple blinking events might be mistakingly combined by
 this method (i.e., if the emitter blinks back on within `max_frame_gap` frames
 of its previous blink).  Note that localizations are not allowed to be
-connected across datasets.
+connected across datasets.  A localization with `track_id == 0` (unlinked, for
+example a false detection) belongs to no emitter and stays on its own.
 
 # Inputs
 - `smld`: BasicSMLD with track_id populated to indicate emitter ID.
@@ -114,9 +115,10 @@ function defineidealFC(smld::BasicSMLD{T,E};
                        max_frame_gap::Int = 5) where {T, E<:SMLMData.AbstractEmitter}
     _check_2d(smld, "defineidealFC")
     emitters = smld.emitters
+    isempty(emitters) && return smld, smld
 
     # Initialize connectID from track_id
-    connectID = [e.track_id for e in emitters]
+    connectID = compress_connectID([e.track_id for e in emitters])
     maxID = maximum(connectID)
 
     # Get unique datasets
@@ -126,6 +128,10 @@ function defineidealFC(smld::BasicSMLD{T,E};
     for ds in datasets
         connectID, maxID = connect1DS(smld, ds, connectID, maxID; max_frame_gap = max_frame_gap)
     end
+
+    # Each unlinked localization gets an ID of its own.
+    unlinked = findall(e -> e.track_id == 0, emitters)
+    connectID[unlinked] = maxID .+ eachindex(unlinked)
 
     # Compress connectID
     compress_connectID!(connectID)
