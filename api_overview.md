@@ -130,8 +130,8 @@ the difference of consecutive localizations in a track, `Var(Δx) = A + B·(σ_x
 with `A = 2σ_motion²` and `B = k²`, and applies `Σ = σ_motion² I + k² Σ_CRLB` before the
 combination. `info.calibration::CalibrationResult` holds the applied `k_scale` and
 `sigma_motion_nm`, the free fit (`A`, `B`, errors, R², bins) for diagnostic plots, the
-applied `A_applied`/`B_applied`, and `warning`. Pairs whose displacement is far too large or
-far too small for their reported uncertainties (wrong links, failed fits) are left out.
+applied `A_applied`/`B_applied`, and `warning`. Pairs with a localization that reports
+σ_x or σ_y above 0.1 µm (a failed fit) are left out.
 `CalibrationConfig` fields: `clamp_k_to_one = true`; `filter_high_chi2` and
 `chi2_filter_threshold` are deprecated and ignored.
 

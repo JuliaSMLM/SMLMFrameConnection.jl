@@ -4,21 +4,24 @@
 # variance (σ_motion²) and CRLB scale factor (k²), then applies corrected
 # uncertainties: Σ_corrected = σ_motion² I + k² Σ_CRLB
 
-# Pairs whose chi² under the current fit is outside the central 99.4% of chi²(2) are left
-# out of the fit: above the 99.7% point as mismatches (wrong links, double fits), below the
-# 0.3% point as pairs holding a failed fit, whose reported uncertainty is so far above
-# its error that the displacement is next to nothing beside it.
+# A localization with a reported σ_x or σ_y above this (µm) is a failed fit: 0.1 µm is close to
+# the width of the image of a single emitter, the error of locating it from one photon. Its
+# reported uncertainty says nothing about its error, and its chi² near 0 passes the cut
+# below. It is left out by this fixed limit, not by weighting or by comparison with the other
+# localizations: where a motion term dominates, one such pair pulls the slope like tens of
+# ordinary pairs, and a limit taken from the data loses the dim localizations of a mixture.
+const _CAL_MAX_SIGMA = 0.1
+# Pairs whose chi² under the current fit exceeds the chi²(2) 99.7% point are left out
+# of the fit as mismatches.
 const _CAL_CHI2_CUT = -2 * log(0.003)
-const _CAL_CHI2_LOW = -2 * log(0.997)
 # The cut statistic is S = dᵀ S_pair⁻¹ d with the full pair covariance S_pair (x–y term
 # included). Whitened, d = L·w with w ~ N(0, I) and S = |w|², so
-# E[d dᵀ | a < S ≤ c] = L·E[w wᵀ | a < S ≤ c]·Lᵀ = g·S_pair, with g = E[S | a < S ≤ c] / 2
-# = ((a/2 + 1)·e^(-a/2) - (c/2 + 1)·e^(-c/2)) / (e^(-a/2) - e^(-c/2)) for S ~ chi²(2).
-# Dividing the truncated per-axis mean square by g makes it an unbiased estimate of the
-# per-axis pair variance again, whatever the correlation.
-const _CAL_TRUNC_FACTOR = let p = _CAL_CHI2_LOW / 2, q = _CAL_CHI2_CUT / 2
-    ((p + 1) * exp(-p) - (q + 1) * exp(-q)) / (exp(-p) - exp(-q))
-end
+# E[d dᵀ | S ≤ c] = L·E[w wᵀ | S ≤ c]·Lᵀ = g(c)·S_pair, with
+# g(c) = E[S | S ≤ c] / 2 = 1 - (c/2)·e^(-c/2) / (1 - e^(-c/2)) for S ~ chi²(2).
+# Dividing the truncated per-axis mean square by g(c) makes it an unbiased estimate of
+# the per-axis pair variance again, whatever the correlation.
+const _CAL_TRUNC_FACTOR = 1 - (_CAL_CHI2_CUT / 2) * exp(-_CAL_CHI2_CUT / 2) /
+                              (1 - exp(-_CAL_CHI2_CUT / 2))
 const _CAL_MAX_ITER = 100
 # The fitted slope B = k² is used only when B ≥ this many standard errors.
 const _CAL_MIN_SLOPE_SIGNIF = 3.0
@@ -47,8 +50,8 @@ function _cut_keep(dx, dy, vx, vy, cxy, dS, A::Float64, B::Float64)
     keep = falses(length(dx))
     @inbounds for i in eachindex(dx)
         detC = A^2 + A * B * (vx[i] + vy[i]) + B^2 * dS[i]
-        chi2 = _pair_chi2(dx[i], dy[i], A + B * vx[i], A + B * vy[i], B * cxy[i], detC)
-        keep[i] = _CAL_CHI2_LOW < chi2 <= _CAL_CHI2_CUT
+        keep[i] = _pair_chi2(dx[i], dy[i], A + B * vx[i], A + B * vy[i], B * cxy[i], detC) <=
+                  _CAL_CHI2_CUT
     end
     return keep
 end
@@ -58,48 +61,52 @@ end
 # slope term there. (With B ≤ 0 the cut keeps only pairs whose prediction is positive.)
 _cal_predicted(A, B, r) = B > 0 ? max(A + B * r, 0.5 * B * r) : A + B * r
 
+# Variance of the sum of the pairs' terms `u`. Two pairs that share a localization
+# (`shares[i]`: pair i with pair i - 1) are correlated; all others are independent.
+function _pair_sum_var(u, shares)
+    shared = sum(u[i-1] * u[i] for i in eachindex(u) if shares[i]; init = 0.0)
+    return sum(abs2, u) + 2 * max(shared, 0.0)
+end
+
 # Weighted least squares of `observed` on `reported` over the pairs in `keep`. Each pair is
 # weighted by 1/v², with v the variance the current fit (A, B) predicts for it: a pair's
-# (dx² + dy²)/2 is v·chi²(2)/2, whose variance is v². Pairs are fitted one by one, not
-# grouped by reported value first: no group edge can then depend on a few extreme values,
-# and a pair with a huge reported value counts as one pair.
+# (dx² + dy²)/2 is v·chi²(2)/2, whose variance is v². The pairs are fitted one by one, not
+# grouped by reported value first, so no group edge depends on a few extreme values.
 # `fixA` or `fixB` holds that parameter at the given value and fits the other alone (the
-# refits of a determined free fit whose bound binds).
+# refits of a determined free fit whose bound binds). Standard errors are from the scatter
+# about the line and count the correlation of pairs that share a localization.
 # Returns a NamedTuple, or a String naming why no fit was possible.
-function _pair_wls(reported, observed, keep, A, B;
+function _pair_wls(reported, observed, keep, shares, A, B;
                    fixA::Union{Nothing,Float64} = nothing,
                    fixB::Union{Nothing,Float64} = nothing)
-    x, y = reported[keep], observed[keep]
-    n = length(x)
+    x, y = reported, observed
+    n = count(keep)
     # Only a trial fit far from the data empties the cut: a range of reported uncertainties
     # too narrow to fix the slope (or displacements that are all zero).
     n < 3 && return "Motion and CRLB scale not separable ($n pairs near the trial fit)"
-    x_min, x_max = extrema(x)
+    x_min, x_max = extrema(@view x[keep])
     x_max - x_min > _CAL_EQUAL_REL * x_max || return "Reported uncertainties do not vary"
-    w = [1 / _cal_predicted(A, B, r)^2 for r in x]
+    w = [keep[i] ? 1 / _cal_predicted(A, B, x[i])^2 : 0.0 for i in eachindex(x)]
     sw = sum(w)
+    # uA, uB: change of A and B per unit change of each pair's observed value.
     if fixA === nothing && fixB === nothing
         # Centered at the weighted mean: the normal equations of (1, x) cancel when the
         # reported precisions barely vary.
         xbar, ybar = sum(w .* x) / sw, sum(w .* y) / sw
-        Sxx = sum(w .* (x .- xbar) .^ 2)
-        Bfit = sum(w .* (x .- xbar) .* (y .- ybar)) / Sxx
+        uB = w .* (x .- xbar) ./ sum(w .* (x .- xbar) .^ 2)
+        uA = w ./ sw .- xbar .* uB
+        Bfit = sum(uB .* (y .- ybar))
         Afit = ybar - Bfit * xbar
-        s2 = sum(w .* (y .- (Afit .+ Bfit .* x)) .^ 2) / (n - 2)
-        A_sigma, B_sigma = sqrt(s2 * (1 / sw + xbar^2 / Sxx)), sqrt(s2 / Sxx)
     elseif fixA !== nothing
-        Afit = fixA
-        Sx2 = sum(w .* x .^ 2)
-        Bfit = sum(w .* x .* (y .- Afit)) / Sx2
-        s2 = sum(w .* (y .- (Afit .+ Bfit .* x)) .^ 2) / (n - 1)
-        A_sigma, B_sigma = 0.0, sqrt(s2 / Sx2)
+        uA, uB = zero(w), w .* x ./ sum(w .* x .^ 2)
+        Afit, Bfit = fixA, sum(uB .* (y .- fixA))
     else
-        Bfit = fixB
-        Afit = sum(w .* (y .- Bfit .* x)) / sw
-        s2 = sum(w .* (y .- (Afit .+ Bfit .* x)) .^ 2) / (n - 1)
-        A_sigma, B_sigma = sqrt(s2 / sw), 0.0
+        uA, uB = w ./ sw, zero(w)
+        Afit, Bfit = sum(uA .* (y .- fixB .* x)), fixB
     end
-    return (A = Afit, B = Bfit, A_sigma = A_sigma, B_sigma = B_sigma, n_used = n)
+    r = y .- (Afit .+ Bfit .* x)
+    return (A = Afit, B = Bfit, A_sigma = sqrt(_pair_sum_var(uA .* r, shares)),
+            B_sigma = sqrt(_pair_sum_var(uB .* r, shares)), n_used = n)
 end
 
 # The fitted pairs in bins of about equal numbers of pairs, in order of reported value, for
@@ -131,7 +138,7 @@ end
 # point; `fixA`/`fixB` as in `_pair_wls`. `dx`, `dy` are the pair differences, `vx`,
 # `vy`, `cxy` the sums of the pair's reported variances and covariances, `dS` the
 # determinant of that sum (_pair_cov_det). Returns (fit, keep, converged).
-function _iterate_calibration(reported, observed, dx, dy, vx, vy, cxy, dS, A, B;
+function _iterate_calibration(reported, observed, shares, dx, dy, vx, vy, cxy, dS, A, B;
                               fixA = nothing, fixB = nothing)
     fit = "No calibration fit was attempted"
     keep = trues(length(reported))
@@ -145,10 +152,10 @@ function _iterate_calibration(reported, observed, dx, dy, vx, vy, cxy, dS, A, B;
         # A² + A·B·(vx + vy) + B²·det(Σ₁ + Σ₂), is a sum of non-negative terms.
         Ac = max(A, 0.0)
         keep = _cut_keep(dx, dy, vx, vy, cxy, dS, Ac, B)
-        fit = _pair_wls(reported, observed, keep, A, B; fixA = fixA, fixB = fixB)
+        fit = _pair_wls(reported, observed, keep, shares, A, B; fixA = fixA, fixB = fixB)
         fit isa String && break
         done = abs(fit.B - B) <= 1e-6 * max(1.0, abs(B)) &&
-               abs(fit.A - A) <= 1e-6 * max(1.0, median(@view reported[keep]))
+               abs(fit.A - A) <= 1e-6 * max(1.0, mean(reported))
         A, B = fit.A, fit.B
         converged = done
         done && break
@@ -167,18 +174,19 @@ variance vs CRLB variance, and fits the model: `observed_var = A + B * CRLB_var`
 using weighted least squares over the pairs. `A = 2σ_motion²` (both localizations of a
 pair carry motion jitter) and `B = k²`. Pairs whose chi² under the current fit (with the
 pair's full covariance, σ_xy included) exceeds the chi²(2) 99.7% point are left out as
-mismatches, and those below its 0.3% point as pairs holding a failed fit (a reported
-uncertainty far above the error). The observed variances are corrected for the pairs the
-cut removes, and the fit iterates to convergence. Every pair is fitted with the weight its
-own reported variance gives it, so a few extreme reported uncertainties cannot decide the
-fit. The bins in the result are for diagnostic plots; the fit does not use them.
+mismatches; the observed variances are corrected for the pairs the cut removes, and the fit
+iterates to convergence. The bins in the result are for diagnostic plots; the fit does not
+use them.
+
+Pairs with a localization that reports σ_x or σ_y above 0.1 μm are not used: an uncertainty
+near the width of a single emitter's image marks a failed fit.
 
 The fit is applied only when it separates the two terms: slope positive and at least 3
 standard errors. A determined fit whose bound binds (A < 0, or B < 1 with
 `clamp_k_to_one`) is refit with that parameter held at its bound.
 
 Falls back gracefully (returns `calibration_applied=false`, with the reason in `warning`)
-if fewer than 100 frame-to-frame pairs are available, the reported precisions are one
+if fewer than 100 such pairs are available, the reported precisions are one
 value (their range is at most 1e-12 of the largest), the fit cannot separate the two terms
 (a narrow range of reported precisions, or a dominant motion term), or fewer than 100
 pairs remain in the applied fit after the cut.
@@ -207,6 +215,8 @@ function analyze_calibration(smld::BasicSMLD{T,E},
     var_y_vec = Float64[]
     cov_xy_vec = Float64[]  # sum of CRLB covariances σ_xy for pair
     det_vec = Float64[]     # determinant of the pair's summed CRLB covariance
+    shares_vec = Bool[]     # the pair shares a localization with the pair before it
+    n_failed = 0            # pairs left out for a failed fit
     n_tracks_used = 0
     frame_shifts = Dict{Int, Vector{NTuple{2,Float64}}}()
 
@@ -216,6 +226,7 @@ function analyze_calibration(smld::BasicSMLD{T,E},
         # Sort by frame within track
         sorted = sort(indices, by=i -> emitters[i].frame)
         n_before = length(dx_vec)
+        last_pair = 0   # j of the track's last pair used
 
         for j in 1:(length(sorted) - 1)
             i1, i2 = sorted[j], sorted[j+1]
@@ -224,6 +235,10 @@ function analyze_calibration(smld::BasicSMLD{T,E},
             # Only consecutive frames in same dataset
             e1.dataset != e2.dataset && continue
             abs(e2.frame - e1.frame) != 1 && continue
+            if max(e1.σ_x, e1.σ_y, e2.σ_x, e2.σ_y) > _CAL_MAX_SIGMA
+                n_failed += 1
+                continue
+            end
 
             # Each field promoted to Float64 before any arithmetic: squares and sums
             # formed in Float32 can turn two positive-definite covariances into a pair
@@ -234,6 +249,8 @@ function analyze_calibration(smld::BasicSMLD{T,E},
             vy = Float64(e1.σ_y)^2 + Float64(e2.σ_y)^2
             cxy = Float64(e1.σ_xy) + Float64(e2.σ_xy)
 
+            push!(shares_vec, last_pair > 0 && last_pair == j - 1)
+            last_pair = j
             push!(dx_vec, dx)
             push!(dy_vec, dy)
             push!(var_x_vec, vx)
@@ -269,7 +286,9 @@ function analyze_calibration(smld::BasicSMLD{T,E},
     # Fallback: not enough data
     if n_pairs < _CAL_MIN_PAIRS
         return _fallback_result(mean_chi2, n_pairs, n_tracks_used, frame_shifts,
-                                "Too few frame-to-frame pairs ($n_pairs < $_CAL_MIN_PAIRS)")
+                                "Too few frame-to-frame pairs ($n_pairs < $_CAL_MIN_PAIRS)" *
+                                (n_failed == 0 ? "" : "; $n_failed left out for an " *
+                                 "uncertainty above $_CAL_MAX_SIGMA μm"))
     end
 
     # Model, per axis, for the difference of two consecutive localizations of one
@@ -296,8 +315,9 @@ function analyze_calibration(smld::BasicSMLD{T,E},
     A = 0.0
     B = median(z_raw) / (2 * log(2))
 
-    iter(A0, B0; kw...) = _iterate_calibration(reported_all, observed_all, dx_nm, dy_nm,
-                                               vx_nm2, vy_nm2, cxy_nm2, det_nm4, A0, B0; kw...)
+    iter(A0, B0; kw...) = _iterate_calibration(reported_all, observed_all, shares_vec,
+                                               dx_nm, dy_nm, vx_nm2, vy_nm2, cxy_nm2,
+                                               det_nm4, A0, B0; kw...)
     fallback(msg, n) = _fallback_result(mean_chi2, n, n_tracks_used, frame_shifts, msg)
     too_few(n) = "Too few pairs in the fit after the chi² cut ($n < $_CAL_MIN_PAIRS)"
 
