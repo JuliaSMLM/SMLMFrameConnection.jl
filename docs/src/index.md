@@ -10,7 +10,7 @@ Frame-connection for 2D single molecule localization microscopy (SMLM) data: lin
 
 ```julia
 using Pkg
-Pkg.add("SMLMFrameConnection")
+Pkg.add(["SMLMFrameConnection", "SMLMData"])
 ```
 
 ## Quick Start

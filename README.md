@@ -36,7 +36,7 @@ For complete SMLM workflows (detection + fitting + frame-connection + rendering)
 |-----------|---------|-------------|
 | `n_density_neighbors` | 2 | Nearest preclusters for local density estimation |
 | `max_sigma_dist` | 5.0 | Sigma multiplier for preclustering distance threshold |
-| `max_frame_gap` | 5 | Maximum frame gap for temporal adjacency |
+| `max_frame_gap` | 5 | Maximum frame gap between consecutive localizations of a track |
 | `max_neighbors` | 2 | Maximum nearest-neighbors for precluster membership |
 | `track_length` | `nothing` | Inclusive `(min, max)` range on localizations per track; tracks outside it are dropped (`nothing` disables). `info.n_filtered` reports the count dropped |
 | `calibration` | `nothing` | `CalibrationConfig()` fits the CRLB scale `k` and a motion term `σ_motion` from consecutive localizations in tracks and applies `Σ = σ_motion² I + k² Σ_CRLB` before combining; results in `info.calibration` |
