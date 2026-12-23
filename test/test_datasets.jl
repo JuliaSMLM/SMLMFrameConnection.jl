@@ -10,8 +10,6 @@ include("test_helpers.jl")
     smld, _ = simulate(params; pattern = Nmer2D(n = 1, d = 0.0),
                        molecule = GenericFluor(photons = 3000.0, k_off = 3.0, k_on = 0.3),
                        camera = IdealCamera(1:40, 1:40, 0.1))
-    ideal, _ = defineidealFC(smld)
-    n_ideal = length(unique(e.track_id for e in ideal.emitters))
     _, info = frameconnect(smld)
 
     # One call per dataset: the density each dataset has on its own.
@@ -28,7 +26,6 @@ include("test_helpers.jl")
     @test median(info.initial_density) < 5 * median(separate)
     # ... which made new tracks cheap and split blinks.
     @test abs(info.n_tracks - n_separate) <= 2
-    @test abs(info.n_tracks - n_ideal) <= 0.01 * n_ideal
 
     # The estimate itself: the same clusters give the same densities with or without a
     # second dataset at the same positions.

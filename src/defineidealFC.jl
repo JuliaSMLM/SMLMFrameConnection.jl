@@ -41,13 +41,13 @@ function connect1DS(smld::BasicSMLD{T,E}, dataset::Int,
     framenum_DS = [emitters[i].frame for i in currentDS]
 
     # Loop through associated localizations and combine them as appropriate.
+    members = Dict{Int,Vector{Int}}()
+    for (i, id) in enumerate(connectID_DS)
+        push!(get!(members, id, Int[]), i)
+    end
     for ii in unique(connectID_DS)
-        # Determine which localizations belong to the ii-th emitter.
-        local_inds = findall(connectID_DS .== ii)
-
-        if isempty(local_inds)
-            continue
-        end
+        # The localizations that belong to the ii-th emitter.
+        local_inds = members[ii]
 
         # Sort these localizations with respect to their frame.
         frames = framenum_DS[local_inds]
@@ -118,12 +118,12 @@ function defineidealFC(smld::BasicSMLD{T,E};
     emitters = smld.emitters
     isempty(emitters) && return smld, smld
 
-    # Initialize connectID from track_id; each unlinked localization (track_id 0) gets
-    # an ID of its own.
-    connectID = [e.track_id for e in emitters]
+    # Initialize connectID from track_id, renumbered from 1 (the IDs may be sparse); each
+    # unlinked localization (track_id 0) gets an ID of its own.
+    connectID = compress_connectID([e.track_id for e in emitters])
     maxID = maximum(connectID)
     for i in eachindex(connectID)
-        if connectID[i] == 0
+        if emitters[i].track_id == 0
             maxID += 1
             connectID[i] = maxID
         end

@@ -26,10 +26,11 @@ function estimatedensities(smld::BasicSMLD{T,E},
         maxframe = maximum(e.frame for e in smld.emitters)
     end
 
-    # Column 7 is the dataset, the same for every localization of a pre-cluster.
+    # A pre-cluster lies in one dataset: that of its first localization (column 9 is the
+    # localization's index in `smld`).
     members = Dict{Int,Vector{Int}}()
     for (nn, c) in enumerate(clusterdata)
-        push!(get!(members, Int(c[1, 7]), Int[]), nn)
+        push!(get!(members, smld.emitters[Int(c[1, 9])].dataset, Int[]), nn)
     end
     initial_density = zeros(length(clusterdata))
     for inds in values(members)
