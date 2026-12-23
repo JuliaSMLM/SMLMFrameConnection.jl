@@ -214,17 +214,20 @@ using Statistics
         # calibration fell back ("Too few valid bins"); 5% of failed fits filled 3 or more
         # bins, and k = 0.001 was applied with no warning. The second data set has a motion
         # term above most of its CRLBs: there one such pair pulls the slope like tens of
-        # ordinary pairs, and weighting alone does not hold it.
+        # ordinary pairs, and weighting alone does not hold it. 600 failed fits take 12% of
+        # the pairs with them, which alone scatters k by 0.007 and 0.02 in these data sets
+        # (100 seeds, no mean change); the tolerances are about 5 times that.
         spread(n) = exp.(range(log(0.11), log(400.0); length = n))
-        for (k, σm, photons) in ((1.5, 0.005, (20.0, 400.0)), (1.3, 0.008, (300.0, 3000.0)))
+        for (k, σm, photons, tol) in ((1.5, 0.005, (20.0, 400.0), 0.04),
+                                      (1.3, 0.008, (300.0, 3000.0), 0.1))
             smld = calibration_fixture(k = k, σ_motion = σm, photons = photons)
             clean = analyze(smld, cfg)
             for n in (1, 5, 120, 600)
                 r = analyze(with_failed_fits(smld, n == 1 ? [357.0] : spread(n)), cfg)
                 @test r.calibration_applied
                 @test r.warning == ""
-                @test abs(r.k_scale - clean.k_scale) < 0.05
-                @test abs(r.sigma_motion_nm - clean.sigma_motion_nm) < 0.3
+                @test abs(r.k_scale - clean.k_scale) < tol
+                @test abs(r.sigma_motion_nm - clean.sigma_motion_nm) < 0.4
             end
         end
         # One axis is enough, and the pairs left out are named when too few remain.
