@@ -15,7 +15,8 @@ to existing clusters of other localizations, the bottom-left "birth" block
 corresponds to introduction of a new cluster, and the upper-right "death" block
 corresponds to preventing admission of any more localizations to a cluster.
 The bottom-right "auxillary" block is the transpose of the "connection" block.
-Forbidden connections are indicated by `missing`.
+Forbidden connections (two localizations in one frame, or more than
+`params.max_frame_gap` frames apart) are `Inf`.
 
 `base_rho_on` is a precomputed unit-density on-state density curve of length
 `nframes`, shared across all clusters to avoid per-cluster allocation.
@@ -47,7 +48,9 @@ function create_costmatrix(clusterdata::Vector{Matrix{Float64}},
     validcost = fill(false, (n2, n2))
     for mm = 1:nlocalizations, nn = (mm+1):nlocalizations
         deltaframe = abs(framenum[mm] - framenum[nn])
-        if deltaframe == 0
+        # Same frame, or further apart than max_frame_gap: no link. A precluster can hold
+        # such pairs, joined through localizations in the frames between them.
+        if deltaframe == 0 || deltaframe > max_frame_gap
             continue
         end
         # Combined covariance matrix for two localizations:
