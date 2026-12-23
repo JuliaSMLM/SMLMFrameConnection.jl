@@ -41,13 +41,13 @@ function connect1DS(smld::BasicSMLD{T,E}, dataset::Int,
     framenum_DS = [emitters[i].frame for i in currentDS]
 
     # Loop through associated localizations and combine them as appropriate.
-    members = Dict{Int,Vector{Int}}()
-    for (i, id) in enumerate(connectID_DS)
-        push!(get!(members, id, Int[]), i)
-    end
     for ii in unique(connectID_DS)
-        # The localizations that belong to the ii-th emitter.
-        local_inds = members[ii]
+        # Determine which localizations belong to the ii-th emitter.
+        local_inds = findall(connectID_DS .== ii)
+
+        if isempty(local_inds)
+            continue
+        end
 
         # Sort these localizations with respect to their frame.
         frames = framenum_DS[local_inds]
@@ -94,13 +94,12 @@ This function defines the "ideal" frame connection result from a simulation.
 That is to say, for a simulated BasicSMLD structure `smld` with `track_id` field
 populated to indicate emitter membership of localizations, this function will
 generate an "ideal" FC result which combines all blinking events that appeared
-within `max_frame_gap` frames of one another.  A localization with `track_id == 0`
-(SMLMData's "unlinked", for example a false detection) belongs to no emitter and stays
-on its own.  An empty `smld` is returned as is.  Note that for very
+with frame gaps less than `max_frame_gap` of one another.  Note that for very
 high duty cycles, multiple blinking events might be mistakingly combined by
 this method (i.e., if the emitter blinks back on within `max_frame_gap` frames
 of its previous blink).  Note that localizations are not allowed to be
-connected across datasets.
+connected across datasets.  A localization with `track_id == 0` (unlinked, for
+example a false detection) belongs to no emitter and stays on its own.
 
 # Inputs
 - `smld`: BasicSMLD with track_id populated to indicate emitter ID.
@@ -118,16 +117,9 @@ function defineidealFC(smld::BasicSMLD{T,E};
     emitters = smld.emitters
     isempty(emitters) && return smld, smld
 
-    # Initialize connectID from track_id, renumbered from 1 (the IDs may be sparse); each
-    # unlinked localization (track_id 0) gets an ID of its own.
+    # Initialize connectID from track_id
     connectID = compress_connectID([e.track_id for e in emitters])
     maxID = maximum(connectID)
-    for i in eachindex(connectID)
-        if emitters[i].track_id == 0
-            maxID += 1
-            connectID[i] = maxID
-        end
-    end
 
     # Get unique datasets
     datasets = unique(e.dataset for e in emitters)
@@ -136,6 +128,10 @@ function defineidealFC(smld::BasicSMLD{T,E};
     for ds in datasets
         connectID, maxID = connect1DS(smld, ds, connectID, maxID; max_frame_gap = max_frame_gap)
     end
+
+    # Each unlinked localization gets an ID of its own.
+    unlinked = findall(e -> e.track_id == 0, emitters)
+    connectID[unlinked] = maxID .+ eachindex(unlinked)
 
     # Compress connectID
     compress_connectID!(connectID)

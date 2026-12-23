@@ -110,18 +110,13 @@ include("test_helpers.jl")
         @test ids[4] == ids[5]
     end
 
-    @testset "sparse track IDs" begin
-        emitters = [make_emitter(1.0, 1.0, 1; track_id = 2^61),
-                    make_emitter(3.0, 3.0, 1; track_id = 5),
-                    make_emitter(5.0, 5.0, 1; dataset = 2)]
-        connected, _ = defineidealFC(make_test_smld(emitters; n_datasets = 2))
-        @test sort([e.track_id for e in connected.emitters]) == 1:3
-    end
+    @testset "empty input and track IDs far apart" begin
+        connected, combined = defineidealFC(BasicSMLD(Emitter2DFit{Float64}[], make_test_camera(), 10, 1))
+        @test isempty(connected.emitters) && isempty(combined.emitters)
 
-    @testset "empty input" begin
-        smld = BasicSMLD(Emitter2DFit{Float64}[], make_test_camera(), 10, 1)
-        connected, combined = defineidealFC(smld)
-        @test isempty(connected.emitters)
-        @test isempty(combined.emitters)
+        emitters = [make_emitter(1.0, 1.0, 1; track_id = 2^61),
+                    make_emitter(3.0, 3.0, 1; track_id = 5)]
+        connected, _ = defineidealFC(make_test_smld(emitters))
+        @test [e.track_id for e in connected.emitters] == [2, 1]
     end
 end

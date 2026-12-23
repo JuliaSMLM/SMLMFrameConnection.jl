@@ -15,9 +15,7 @@ to existing clusters of other localizations, the bottom-left "birth" block
 corresponds to introduction of a new cluster, and the upper-right "death" block
 corresponds to preventing admission of any more localizations to a cluster.
 The bottom-right "auxillary" block is the transpose of the "connection" block.
-Forbidden connections (two localizations in one frame, or more than
-`params.max_frame_gap` frames apart) are `Inf`; the auxiliary block keeps the entries
-of pairs beyond the gap.
+Forbidden connections are indicated by `missing`.
 
 `base_rho_on` is a precomputed unit-density on-state density curve of length
 `nframes`, shared across all clusters to avoid per-cluster allocation.
@@ -69,17 +67,10 @@ function create_costmatrix(clusterdata::Vector{Matrix{Float64}},
         separationcost = log(2*pi) + 0.5*log(det_Σ) + 0.5*mahal
         observationcost = -log((p_miss^(deltaframe-1)) * (1-p_miss))
         stilloncost = (k_off+k_bleach) * deltaframe
-        linkcost = (separationcost+observationcost+stilloncost) / 2.0
-        costmatrix[nn+nlocalizations, mm+nlocalizations] = linkcost
+        costmatrix[mm, nn] = (separationcost+observationcost+stilloncost) / 2.0
+        costmatrix[nn+nlocalizations, mm+nlocalizations] = costmatrix[mm, nn]
+        validcost[mm, nn] = true
         validcost[nn+nlocalizations, mm+nlocalizations] = true
-        # Further apart than max_frame_gap: no link. A precluster can hold such pairs,
-        # joined through localizations in the frames between them. Only the link itself
-        # is forbidden: the auxiliary entry above stays, so a solution whose links all
-        # respect the gap keeps its cost and remains the optimum.
-        if deltaframe <= max_frame_gap
-            costmatrix[mm, nn] = linkcost
-            validcost[mm, nn] = true
-        end
     end
 
     # Populate the lower-left "birth" block and the upper-right "death" block.

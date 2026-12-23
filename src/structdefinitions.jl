@@ -118,8 +118,8 @@ Configuration parameters for frame connection algorithm.
                              estimates (see `estimatedensities`)
 - `max_sigma_dist::Float64=5.0`: Multiplier of localization errors that defines a
                             pre-clustering distance threshold (see `precluster`)
-- `max_frame_gap::Int=5`: Maximum frame gap between consecutive localizations of a
-                        track, and between neighbors in a precluster (see `precluster`)
+- `max_frame_gap::Int=5`: Maximum frame gap between temporally adjacent localizations
+                        in a precluster (see `precluster`)
 - `max_neighbors::Int=2`: Maximum number of nearest-neighbors inspected for precluster
                    membership (see `precluster`)
 - `track_length::Union{Tuple{Float64,Float64}, Nothing}=nothing`: Inclusive `(min, max)`
@@ -169,8 +169,8 @@ Structure of parameters needed for frame-connection.
 - `p_miss`: Probability of missing a localization of a visible emitter.
 - `max_sigma_dist`: Multiplier of localization errors that defines a pre-clustering
                distance threshold. (default = 5)(see precluster())(unitless)
-- `max_frame_gap`: Maximum frame gap between consecutive localizations of a track, and
-                 between neighbors in a precluster. (default = 5)(see precluster())(frames)
+- `max_frame_gap`: Maximum frame gap between temporally adjacent localizations in
+                 a precluster. (default = 5)(see precluster())(frames)
 - `max_neighbors`: Maximum number of nearest-neighbors inspected for precluster
             membership.  Ideally, this would be set to inf, but that's not
             feasible for most data. (default = 2)(see precluster())

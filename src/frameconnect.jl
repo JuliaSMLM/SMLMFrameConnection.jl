@@ -29,8 +29,8 @@ using their MLE position estimate assuming Gaussian noise.
                              estimates (see `estimatedensities`)
 - `max_sigma_dist::Float64=5.0`: Multiplier of localization errors that defines a
                             pre-clustering distance threshold (see `precluster`)
-- `max_frame_gap::Int=5`: Maximum frame gap between consecutive localizations of a
-                        track, and between neighbors in a precluster (see `precluster`)
+- `max_frame_gap::Int=5`: Maximum frame gap between temporally adjacent localizations
+                        in a precluster (see `precluster`)
 - `max_neighbors::Int=2`: Maximum number of nearest-neighbors inspected for precluster
                    membership (see `precluster`)
 - `track_length::Union{Tuple{Float64,Float64},Nothing}=nothing`: Inclusive `(min, max)`

@@ -37,7 +37,7 @@ For simulated data where `track_id` indicates ground-truth emitter ID (0, unlink
 @kwdef struct FrameConnectConfig <: AbstractSMLMConfig
     n_density_neighbors::Int = 2   # Nearest preclusters for local density estimation
     max_sigma_dist::Float64 = 5.0    # Sigma multiplier for preclustering distance threshold
-    max_frame_gap::Int = 5        # Maximum frame gap between consecutive localizations of a track
+    max_frame_gap::Int = 5        # Maximum frame gap for temporal adjacency
     max_neighbors::Int = 2             # Maximum nearest-neighbors for precluster membership
     track_length::Union{Tuple{Float64,Float64}, Nothing} = nothing  # Inclusive (min,max) locs-per-track filter; nothing disables
     calibration::Union{CalibrationConfig, Nothing} = nothing  # Optional uncertainty calibration
@@ -91,7 +91,7 @@ mutable struct ParamStruct
     k_bleach::Float64                # Rate: photobleaching (1/frame)
     p_miss::Float64                  # Probability of missing localization when on
     max_sigma_dist::Float64               # Preclustering threshold multiplier
-    max_frame_gap::Int                 # Max frame gap in tracks and between precluster neighbors
+    max_frame_gap::Int                 # Max frame gap in preclusters
     max_neighbors::Int                      # Max nearest-neighbors for preclustering
 end
 ```
