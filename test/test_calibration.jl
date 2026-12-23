@@ -195,8 +195,8 @@ using Statistics
 
     @testset "a rejected pair does not set the bin range" begin
         # 100 pairs each at reported 100, 200 and 300 nm² (half at 1.2x, half at 1.8x:
-        # k² = 1.5) and one pair at 20000 nm² far beyond the cut. Bins spanning all pairs
-        # put the 300 kept pairs in one bin, and the calibration fell back.
+        # k² = 1.5) and one pair at 20000 nm² far beyond the cut. Equal-width bins spanning
+        # all pairs put the 300 kept pairs in one bin, and the calibration fell back.
         rows = vcat([(r, f * r, 50) for r in (100.0, 200.0, 300.0) for f in (1.2, 1.8)],
                     [(20000.0, 1e6, 1)])
         r = SMLMFrameConnection.analyze_calibration(rows_smld(rows),
@@ -204,8 +204,8 @@ using Statistics
         @test r.calibration_applied
         @test r.k_scale ≈ sqrt(1.5) rtol = 1e-3
         # Values outside the span get bin 0 (left out of the fit).
-        @test SMLMFrameConnection._calibration_bins([1.0, 5.0, 10.0, 15.0, 30.0], 2,
-                                                    [5.0, 15.0]) == [0, 1, 2, 2, 0]
+        @test SMLMFrameConnection._calibration_bins([1.0, 5.0, 14.0, 15.0, 24.0, 30.0], 2,
+                                                    collect(5.0:24.0)) == [0, 1, 1, 2, 2, 0]
         # A pair the first cut rejects and a later iteration keeps rejoined the last bin,
         # whose weight assumes one variance for its members: 100 pairs each at four values
         # from 100 to 300 nm² (75 at 0.8x, 25 at 4x: k² = 1.6) and one at 20000 nm². The
@@ -218,11 +218,54 @@ using Statistics
         @test r.k_scale ≈ sqrt(1.6) rtol = 1e-3
     end
 
+    @testset "a few extreme reported precisions do not decide the calibration" begin
+        cfg = CalibrationConfig(clamp_k_to_one = false)
+        # `n` localizations turned into failed fits: a reported σ (µm) unrelated to the
+        # error, and a position anywhere in the fit box.
+        function with_failed_fits(smld, σs; seed = 3)
+            Random.seed!(seed)
+            em = copy(smld.emitters)
+            for (i, σ) in zip(randperm(length(em)), σs)
+                e = em[i]
+                em[i] = Emitter2DFit{Float64}(e.x + 0.6 * (rand() - 0.5), e.y + 0.6 * (rand() - 0.5),
+                                              e.photons, e.bg, σ, σ, 0.0, 1.0, 1.0, e.frame,
+                                              e.dataset, e.track_id, e.id)
+            end
+            return BasicSMLD(em, smld.camera, smld.n_frames, 1, Dict{String,Any}())
+        end
+        smld = calibration_fixture(k = 1.5, σ_motion = 0.005)
+        clean = SMLMFrameConnection.analyze_calibration(smld, cfg)
+        # One failed fit of 357 µm among 10,000 pairs put every other pair in one of 20
+        # equal-width bins, and the calibration fell back ("Too few valid bins"). 5% of
+        # failed fits filled 3 or more bins: k = 0.001 was applied with no warning.
+        for σs in ([357.0], [357.0, 40.0, 5.0, 1.0, 0.3], exp.(range(log(0.3), log(400.0); length = 600)))
+            r = SMLMFrameConnection.analyze_calibration(with_failed_fits(smld, σs), cfg)
+            @test r.calibration_applied
+            @test r.warning == ""
+            @test abs(r.k_scale - clean.k_scale) < 0.03
+            @test abs(r.sigma_motion_nm - clean.sigma_motion_nm) < 0.3
+        end
+        # A large value below the failed-fit limit stays in, in the last bin, which is
+        # weighted by what each of its pairs predicts. Weighted by the variance at the
+        # bin's center, 20 fits of 80 nm among 10,000 pairs of 4-9 nm moved k from 1.50 to
+        # 1.67 on average; now to 1.54.
+        moved = map(1:10) do seed
+            s = calibration_fixture(k = 1.5, σ_motion = 0.005, seed = seed, photons = (100.0, 400.0))
+            r = SMLMFrameConnection.analyze_calibration(with_failed_fits(s, fill(0.08, 20)), cfg)
+            r.k_scale - SMLMFrameConnection.analyze_calibration(s, cfg).k_scale
+        end
+        @test abs(mean(moved)) < 0.08
+        # An extreme value moves no bin edge.
+        v = collect(1.0:200.0)
+        @test SMLMFrameConnection._calibration_bins(vcat(v[1:199], 1e12), 20) ==
+              SMLMFrameConnection._calibration_bins(v, 20) == repeat(1:20; inner = 10)
+    end
+
     @testset "a fallback reports the pairs in the bins it could use" begin
         # Two full bins, one of 5 pairs (4 kept by the cut) and two pairs below the span:
         # the fit fails with 2 bins, and n_pairs counted all 406 kept pairs.
-        rows = ((100.0, 700.0, 200), (150.0, 750.0, 200), (300.0, 900.0, 4),
-                (300.0, 6000.0, 1), (20.0, 1000.0, 2))
+        rows = ((100.0, 700.0, 200), (150.0, 750.0, 200), (80.0, 680.0, 4),
+                (80.0, 6000.0, 1), (20.0, 1500.0, 2))
         r = SMLMFrameConnection.analyze_calibration(rows_smld(rows),
                 CalibrationConfig(clamp_k_to_one = false))
         @test r.warning == "Too few valid bins (2 < 3)"
@@ -230,20 +273,19 @@ using Statistics
     end
 
     @testset "a bound refit needs 3 bins after its own cut" begin
-        # Determined free fits with A < 0, refit with A = 0. That refit's own cut left out
-        # pairs until fewer than 3 bins remained, and k ≈ 2 was applied from them with no
-        # warning: (1) A = -1085 ± 402 nm², B = 14.8 ± 3.9, 4 bins, 2 left; (2) bins on the
-        # line 16x - 1200 nm², 3 bins, 1 or 2 left. n_pairs counts the 125 pairs in the
-        # 2 bins left, not the bins of fewer than 5 pairs.
-        for rows in (((100.0, 400.0, 120), (150.0, 650.0, 5), (200.0, 1400.0, 4),
-                      (200.0, 6000.0, 1), (300.0, 2000.0, 4), (300.0, 10500.0, 1)),
-                     ((100.0, 400.0, 120), (200.0, 1200.0, 4), (200.0, 5200.0, 1),
-                      (300.0, 2400.0, 4), (300.0, 8400.0, 1)))
-            r = SMLMFrameConnection.analyze_calibration(rows_smld(rows),
+        # Determined free fits with A < 0 (bins on the line 41.2x - 3720 nm²), refit with
+        # A = 0. The refit's smaller slope cuts 6 of the 10 pairs in a bin, which leaves
+        # fewer than the 5 a bin needs: 1 bin is left in the first case, 2 in the second.
+        # k was applied from them with no warning. n_pairs counts the pairs in the bins
+        # left, not in the bins of fewer than 5 pairs.
+        low = ((100.0, 520.0, 108), (100.0, 220.0, 72))
+        high = ((300.0, 12500.0, 6), (300.0, 2785.0, 4))
+        for (mid, n) in ((((200.0, 7500.0, 6), (200.0, 50.0, 4)), 180), (((200.0, 4520.0, 10),), 190))
+            r = SMLMFrameConnection.analyze_calibration(rows_smld((low..., mid..., high...)),
                     CalibrationConfig(clamp_k_to_one = false))
             @test !r.calibration_applied
             @test startswith(r.warning, "Refit with σ_motion = 0: Too few valid bins")
-            @test r.n_pairs == 125
+            @test r.n_pairs == n
         end
         # The k = 1 refit of the clamp: bins on the line 200 + 0.2x nm² (k ≈ 0.45), the
         # lowest of 5 pairs, one of them at 700 nm². The free fit keeps it and applies
@@ -385,13 +427,14 @@ using Statistics
         @test r.mean_chi2 ≈ 2 rtol = 1e-6
     end
 
-    @testset "a reported value on a bin edge goes to the bin above" begin
-        # Bin b holds x_min + (b-1)·w ≤ r < x_min + b·w. Here r = x_min + w as computed
-        # belongs to bin 2, but (r - x_min)/w rounds below 1, so floor put it in bin 1.
-        xmin, xmax = 351.5213705972572, 801.6907871093076
-        r = xmin + (xmax - xmin) / 20
-        @test floor(Int, (r - xmin) / ((xmax - xmin) / 20)) == 0   # the case under test
-        @test SMLMFrameConnection._calibration_bins([xmin, r, xmax], 20) == [1, 2, 20]
+    @testset "bins hold equal numbers of pairs, tied values together" begin
+        bins = SMLMFrameConnection._calibration_bins
+        # At least 10 pairs per bin, at most n_bins bins; a value on an edge opens the bin.
+        @test bins(collect(1.0:30.0), 20) == repeat(1:3; inner = 10)
+        @test bins(collect(1.0:400.0), 20) == repeat(1:20; inner = 20)
+        # The edge at rank 11 is a value that starts at rank 9: its ties stay together.
+        @test bins(vcat(fill(1.0, 8), fill(2.0, 12), fill(3.0, 10)), 20) ==
+              vcat(fill(1, 8), fill(2, 12), fill(3, 10))
     end
 
     @testset "an applied calibration keeps at least 100 pairs" begin
@@ -615,11 +658,10 @@ using Statistics
     end
 
     @testset "the 100-pair minimum counts the pairs the fit used" begin
-        # 30 pairs in each of three bins and 10 spread one per bin: the fit used 90 pairs
+        # 32 pairs in each of three bins and 4 in a bin below them: the fit used 96 pairs
         # (bins need 5), but 100 survived the cut and the calibration was applied.
         em = Emitter2DFit{Float64}[]
-        reps = vcat(fill(800.0, 30), fill(1850.0, 30), fill(2800.0, 30),
-                    collect(950.0:100.0:1750.0), [1950.0])   # nm², (vx + vy)/2, off bin edges
+        reps = vcat(fill(700.0, 4), fill(800.0, 32), fill(1850.0, 32), fill(2800.0, 32))   # nm², (vx + vy)/2
         for (t, rep) in enumerate(reps)
             σ = sqrt(rep / 2) * 1e-3
             d = sqrt((4 * rep + 100) * SMLMFrameConnection._CAL_TRUNC_FACTOR) * 1e-3   # k = 2, A = 100 nm²
@@ -629,17 +671,17 @@ using Statistics
         r = SMLMFrameConnection.analyze_calibration(make_test_smld(em; n_frames = 2),
                                                     CalibrationConfig(clamp_k_to_one = false))
         @test !r.calibration_applied
-        @test r.n_pairs == 90
+        @test r.n_pairs == 96
     end
 
     @testset "equal reported variances share a bin" begin
         # 25² + 60² = 33² + 56²: five pairs with mathematically equal reported variance.
-        # Scaling each axis to nm² before averaging rounded them apart across a bin
-        # edge (2 and 3 pairs, both bins under 5 dropped), and calibration fell back with
-        # 95 pairs; 93c75be applied it from 100.
+        # Scaling each axis to nm² before averaging rounded them apart across a bin edge
+        # (3 and 2 pairs): the bin of 2, under the 5 a bin needs, was dropped, and the
+        # calibration fell back.
         q, h = 220002 / 2^30, 0.018372090982907863
-        rows = vcat([(1/128, 1/128, a) for a in range(0.5, 1.5, length = 45)],
-                    [(h, h, a) for a in range(0.5, 1.5, length = 50)],
+        rows = vcat([(1/128, 1/128, a) for a in range(0.5, 1.5, length = 37)],
+                    [(h, h, a) for a in range(0.5, 1.5, length = 58)],
                     [(25q, 60q, a) for a in (0.8, 0.9)],
                     [(33q, 56q, a) for a in (1.0, 1.1, 1.2)])
         em = Emitter2DFit{Float64}[]

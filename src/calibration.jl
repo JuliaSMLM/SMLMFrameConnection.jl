@@ -23,6 +23,14 @@ const _CAL_MIN_PAIRS = 100
 # Reported precisions whose range is at most this fraction of the largest are one value
 # (one bin): equal to within rounding.
 const _CAL_EQUAL_REL = 1e-12
+# Bins of the fit: at most this many, holding equal numbers of pairs, at least
+# _CAL_BIN_PAIRS each (so a bin still has the 5 pairs the fit needs after the chi² cut).
+const _CAL_MAX_BINS = 20
+const _CAL_BIN_PAIRS = 10
+# A pair whose reported variance is above this many times the upper quartile (one
+# localization with about 14 times the σ of the others) holds a failed fit: its reported
+# uncertainty says nothing about its error.
+const _CAL_FAILED_VAR = 100.0
 
 # chi² of a pair difference (dx, dy) under the pair covariance [sxx sxy; sxy syy] with
 # determinant `det` (given, computed without cancellation); it is chi²(2) when that
@@ -48,10 +56,13 @@ end
 
 # Weighted least squares of binned `observed` on binned `reported` over the pairs in
 # `keep`; `bin_of[i]` is pair i's bin. Bins with fewer than 5 pairs are skipped. Each bin
-# mean is weighted by n / v², with v = A + B * center the variance the current fit (A, B)
-# predicts: a pair's (dx² + dy²)/2 is v·chi²(2)/2, whose variance is v². Weighting by a
-# bin's own sample variance instead favors bins whose mean came out low (for chi²-like
-# values the sample mean and variance rise together), which biased k low on small data.
+# mean is weighted by n / mean(v²), with v = A + B * reported the variance the current fit
+# (A, B) predicts for each of its pairs: a pair's (dx² + dy²)/2 is v·chi²(2)/2, whose
+# variance is v². Taking v at the bin's center instead gives a bin that holds one large
+# reported value far too much weight: that pair moves the center, and with it the fit.
+# Weighting by a bin's own sample variance favors bins whose mean came out low (for
+# chi²-like values the sample mean and variance rise together), which biased k low on
+# small data.
 # `fixA` or `fixB` holds that parameter at the given value and fits the other alone (the
 # refits of a determined free fit whose bound binds).
 # Every fit needs 3 bins: the two-parameter fit one beyond its parameters, for a standard
@@ -65,7 +76,12 @@ function _binned_wls(reported, observed, bin_of, keep, n_bins, A, B;
     bin_centers = Float64[]
     bin_observed = Float64[]
     bin_var = Float64[]
+    bin_pred = Float64[]   # mean over the bin's pairs of their predicted variance squared
     n_per_bin = Int[]
+    # A negative intercept can make the prediction small or negative at the lowest reported
+    # values; it is floored at half the slope term there (still model-based, not the bin's
+    # own sample variance).
+    predicted(r) = max(A + B * r, 0.5 * B * r)
     members = [Int[] for _ in 1:n_bins]
     for i in eachindex(reported)
         keep[i] && bin_of[i] > 0 && push!(members[bin_of[i]], i)
@@ -75,6 +91,7 @@ function _binned_wls(reported, observed, bin_of, keep, n_bins, A, B;
             push!(bin_centers, mean(@view reported[m]))
             push!(bin_observed, mean(@view observed[m]))
             push!(bin_var, var(@view observed[m]))
+            push!(bin_pred, mean(predicted(reported[i])^2 for i in m))
             push!(n_per_bin, length(m))
         end
     end
@@ -82,16 +99,9 @@ function _binned_wls(reported, observed, bin_of, keep, n_bins, A, B;
     n_valid_bins = length(bin_centers)
     n_valid_bins < 3 && return "Too few valid bins ($n_valid_bins < 3)"
 
-    # WLS on binned data: weight = 1/var_of_bin_mean (model variance), normalized
-    # A negative intercept can make the prediction small or negative in the lowest bins;
-    # floor it at half the slope term there (still model-based, not the bin's own
-    # sample variance). Only a non-positive slope falls back to the sample variance.
-    var_of_bin_mean = if B > 0
-        predicted = max.(A .+ B .* bin_centers, 0.5 .* B .* bin_centers)
-        predicted .^ 2 ./ n_per_bin
-    else
-        bin_var ./ n_per_bin
-    end
+    # WLS on binned data: weight = 1/var_of_bin_mean (model variance), normalized.
+    # Only a non-positive slope falls back to the sample variance.
+    var_of_bin_mean = (B > 0 ? bin_pred : bin_var) ./ n_per_bin
     w_model = [v > 0 ? 1.0 / v : 0.0 for v in var_of_bin_mean]
     sum(w_model) > 0 || return "All bin weights are zero"
     weights = w_model ./ sum(w_model) .* n_valid_bins
@@ -140,24 +150,27 @@ function _binned_wls(reported, observed, bin_of, keep, n_bins, A, B;
             bin_observed = bin_observed, n_per_bin = n_per_bin, n_used = sum(n_per_bin))
 end
 
-# Equal-width bins, fixed across iterations, spanning the reported values in `span` (the
-# pairs the first cut keeps: one rejected pair with an outsized reported value would
-# otherwise stretch the range and crowd every kept pair into one bin). Bin b holds
-# x_min + (b-1)·w ≤ r < x_min + b·w, decided by comparison with those edges (not by
-# rounding (r - x_min)/w, which can put a value on an edge in the bin below), and the last
-# bin everything from its lower edge to x_max. Values outside the span get bin 0 and stay
-# out of the fit: a pair the first cut rejected could otherwise rejoin an end bin far from
-# its other members, whose weight assumes they share one variance. Selecting pairs by
-# their reported value does not bias the fit. Values whose range is at most
-# _CAL_EQUAL_REL of the largest are one value in one bin: split one ulp apart, their bins
-# carry no slope.
+# Bins holding equal numbers of the pairs in `span`, fixed across iterations: `n_bins`, or
+# fewer when that would leave a bin under _CAL_BIN_PAIRS pairs. The edges are ranks of the
+# reported values, so a few extreme values fall in an end bin and move no edge. Equal-width
+# bins over the range were decided by the extremes: one failed fit with an uncertainty of
+# hundreds of µm put every other pair in one bin. A bin holds the values from its lower edge
+# up to the next edge, equal values always together, so tied values make fewer, larger bins;
+# edges closer than _CAL_EQUAL_REL of the largest value are one edge (split one ulp apart,
+# bins carry no slope). Values outside the span get bin 0 and stay out of the fit: a pair
+# the first cut rejected could otherwise rejoin an end bin far from its other members.
+# Selecting pairs by their reported value does not bias the fit.
 function _calibration_bins(reported, n_bins, span = reported)
-    x_min, x_max = extrema(span)
-    inspan(r) = x_min <= r <= x_max
-    x_max - x_min > _CAL_EQUAL_REL * x_max || return [inspan(r) ? 1 : 0 for r in reported]
-    w = (x_max - x_min) / n_bins
-    edges = [x_min + b * w for b in 1:n_bins-1]
-    return [inspan(r) ? searchsortedlast(edges, r) + 1 : 0 for r in reported]
+    s = sort(span)
+    n = length(s)
+    x_min, x_max = s[1], s[end]
+    nb = clamp(n ÷ _CAL_BIN_PAIRS, 1, n_bins)
+    edges = [x_min]
+    for b in 1:nb-1
+        x = s[b * n ÷ nb + 1]
+        x - edges[end] > _CAL_EQUAL_REL * x_max && push!(edges, x)
+    end
+    return [x_min <= r <= x_max ? searchsortedlast(edges, r) : 0 for r in reported]
 end
 
 # Iterate cut, truncation-corrected binned fit, and weights from (A, B) to a fixed
@@ -202,7 +215,11 @@ using weighted least squares on binned data. `A = 2σ_motion²` (both localizati
 pair carry motion jitter) and `B = k²`. Pairs whose chi² under the current fit (with the
 pair's full covariance, σ_xy included) exceeds the chi²(2) 99.7% point are left out as
 mismatches; the truncated bin means are corrected for the variance the cut removes, and
-the fit iterates to convergence.
+the fit iterates to convergence. The bins (at most 20) hold equal numbers of pairs.
+
+Pairs holding a failed fit are left out: those whose reported variance is above 100 times
+the upper quartile (one localization whose uncertainty is about 14 times the others').
+Their reported uncertainty is unrelated to their error, and their chi² near 0 passes the cut.
 
 The fit is applied only when it separates the two terms: slope positive and at least 3
 standard errors, and R² ≥ 0.1. A determined fit whose bound binds (A < 0, or B < 1 with
@@ -320,10 +337,8 @@ function analyze_calibration(smld::BasicSMLD{T,E},
     det_nm4 = det_vec .* 1e12
     dx_nm = dx_vec .* 1e3
     dy_nm = dy_vec .* 1e3
-    # Reported value per pair and its bin, in the same arithmetic as before this
-    # calibration was reworked: equal values must land in one bin, and a value on a bin
-    # edge in the same bin as before (another order of operations can round two equal
-    # sums apart, or across an edge, and drop a bin).
+    # Reported value per pair: summed before scaling to nm², since equal values must land
+    # in one bin (another order of operations can round two equal sums apart).
     reported_all = ((var_x_vec .+ var_y_vec) ./ 2) .* 1e6
     observed_all = (((dx_vec .^ 2 .+ dy_vec .^ 2) ./ 2) .* 1e6) ./ _CAL_TRUNC_FACTOR
 
@@ -332,11 +347,15 @@ function analyze_calibration(smld::BasicSMLD{T,E},
     A = 0.0
     B = median(z_raw) / (2 * log(2))
 
-    # Bins span the pairs the first cut keeps (at least half: B is set from the median);
-    # pairs outside that span are left out of the fit.
-    n_bins = 20
-    bin_of = _calibration_bins(reported_all, n_bins,
-                               reported_all[z_raw .<= _CAL_CHI2_CUT * B])
+    # Bins span the pairs the first cut keeps (at least half: B is set from the median),
+    # less those holding a failed fit; pairs outside that span are left out of the fit. The
+    # cut cannot find a failed fit whose reported uncertainty is huge: its chi² is near 0.
+    # The limit scales with the upper quartile of the data and looks at the reported value
+    # only, which does not bias the fit.
+    n_bins = _CAL_MAX_BINS
+    span = reported_all[z_raw .<= _CAL_CHI2_CUT * B]
+    filter!(<=(_CAL_FAILED_VAR * quantile(span, 0.75)), span)
+    bin_of = _calibration_bins(reported_all, n_bins, span)
 
     iter(A0, B0; kw...) = _iterate_calibration(reported_all, observed_all, bin_of, n_bins,
                                                dx_nm, dy_nm, vx_nm2, vy_nm2, cxy_nm2,

@@ -39,7 +39,8 @@ localizations, `CRLB_var` the sum of their per-axis CRLB variances, so the inter
 
 The fit leaves out pairs whose chi² under the current fit (with the pair's full covariance,
 σ_xy included) exceeds the chi²(2) 99.7% point (mismatched pairs), corrects the truncated bin means for the variance the cut removes, and
-iterates to convergence. Away from its bounds, `k_scale` and `sigma_motion_nm` are unbiased
+iterates to convergence. It also leaves out pairs holding a failed fit: a reported variance above 100
+times the upper quartile of all pairs'. Away from its bounds, `k_scale` and `sigma_motion_nm` are unbiased
 within noise under the model (simulated data, 1,000 pairs or more). Near a bound the estimate is
 pushed away from it, as for any fit held to one. With no motion, σ_motion ≥ 0 biases `k_scale`
 down and `sigma_motion_nm` up: by about 1.5–2% and 1 nm at 1,000 pairs, 0.5% and 0.5 nm at
@@ -61,7 +62,8 @@ down and `sigma_motion_nm` up: by about 1.5–2% and 1 nm at 1,000 pairs, 0.5% a
   attempted, or all pairs when there were fewer than 100
 - `n_tracks_used::Int`: Number of tracks contributing pairs
 - `n_tracks_filtered::Int`: Always 0 (the deprecated track filter is ignored)
-- `bin_centers::Vector{Float64}`: Bin centers (CRLB variance) for diagnostic plots
+- `bin_centers::Vector{Float64}`: Bin centers (mean CRLB variance of each bin's pairs) for diagnostic plots.
+  Bins hold equal numbers of pairs, so they are closer together where the data are denser
 - `bin_observed::Vector{Float64}`: Bin observed variance (truncation-corrected) of the free fit, for diagnostic plots
 - `bin_counts::Vector{Int}`: Number of pairs per bin (parallel to bin_centers/bin_observed); use to grey/drop low-statistics bins in diagnostic plots
 - `frame_shifts::Dict{Int, Vector{NTuple{2,Float64}}}`: Per-dataset (dx,dy) shifts for jitter plots
