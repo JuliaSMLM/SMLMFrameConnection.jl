@@ -4,8 +4,9 @@ include("test_helpers.jl")
 using Random
 using SMLMSim
 
-# The rate fit is a bounded simplex search. Optim ends a round of it before the first step,
-# and reports success, when a corner of the starting simplex lies outside the bounds.
+# The rate fit is a bounded simplex search. Optim can end it at a corner of the starting
+# simplex and report success: when a corner lies outside the bounds, and, with Optim 1,
+# when a corner looks better than it is. Run these with Optim 1 and 2; CI resolves Optim 2.
 @testset "Rate fit" begin
     @testset "the starting simplex stays inside the bounds" begin
         corners(x, upper) = SMLMFrameConnection.Optim.simplexer(
@@ -38,5 +39,16 @@ using SMLMSim
                            camera = IdealCamera(64, 64, 0.1))
         _, info = frameconnect(smld)
         @test 0.003 < info.k_on < 0.010
+    end
+
+    @testset "a starting corner that only looks best does not end the fit" begin
+        # Four molecules in five frames. With Optim 1 the fit returned a corner of its
+        # starting simplex, k_on 0.325, at 22 times the cost of the fit with Optim 2,
+        # which ends at the upper bound: nine localizations over five frames, 1.8.
+        em = [make_emitter(5.0 * m, 5.0, f)
+              for (m, frames) in enumerate((1:3, 2:2, 3:5, 4:5)) for f in frames]
+        _, info = frameconnect(make_test_smld(em; n_frames = 5))
+        @test info.n_tracks == 4
+        @test info.k_on ≈ 1.8 rtol = 1e-3
     end
 end
