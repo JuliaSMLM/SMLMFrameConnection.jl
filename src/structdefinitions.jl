@@ -49,7 +49,7 @@ down and `sigma_motion_nm` up: by about 1.5–2% and 1 nm at 1,000 pairs, 0.5% a
 `k_scale` up: by about 2–3% at 1,000 pairs with a 5–10 nm motion term, 0.6% at 10,000.
 Reported uncertainties that are too small also bias `k_scale` and `sigma_motion_nm` down,
 because the longest distances are then not linked and give no pairs: a true k of 1.5 comes out
-as 1.4 to 1.5, a true k of 2 as 1.7 to 1.9.
+as 1.4 to 1.5, a true k of 2 as 1.6 to 2.0.
 
 # Fields
 - `sigma_motion_nm::Float64`: Applied per-localization motion std dev in nm (√(A_applied/2) × 1000)

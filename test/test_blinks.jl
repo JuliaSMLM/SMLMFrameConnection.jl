@@ -53,13 +53,31 @@ using Statistics
     dense = blinking(lit = 3.0, on = 5.0, off = 1000.0, frames = 500, pixels = 50)
     returning = blinking(lit = 0.3, on = 10.0, off = 100.0, frames = 1000, pixels = 50)
 
+    # Localizations with an error of 10 nm (or `σ`) at the given frames and x, all at y = 0.
+    row(frames, x; σ = fill(0.01, length(x)), n_frames) = make_test_smld(
+        [make_emitter(x[i], 0.0, frames[i]; σ_pos = σ[i]) for i in eachindex(x)]; n_frames)
+
     @testset "links do not depend on the unit of length" begin
-        for smld in (dense, returning)
+        # Five frames, where the fitted return rate is above 200 per frame: the products of
+        # the birth cost underflowed to zero, in one unit sooner than in the other.
+        short = blinking(lit = 4.0, on = 1.0, off = 1000.0, frames = 5, pixels = 60)
+        # Nine localizations at one place, 10 errors from a pair: at exactly the distance
+        # the density is counted over, which rounding puts inside in one unit only.
+        edge = row([2; 3; 10:7:66], [0.185; 0.215; fill(0.3, 9)]; n_frames = 66)
+        for smld in (dense, returning, short, edge)
             _, micrometers = frameconnect(inunit(smld, 1.0))
             _, nanometers = frameconnect(inunit(smld, 1000.0))
             @test tracks(micrometers) == tracks(nanometers)
             @test nanometers.initial_density ≈ micrometers.initial_density ./ 1000^2
         end
+    end
+
+    @testset "one failed fit does not decide the density of its group" begin
+        # Three localizations in a row, the last of them with a reported error of 10 nm or
+        # 1 μm; a mean of the errors put the density a factor of 1,000 apart.
+        density(σ) = frameconnect(row([10, 11, 12, 30, 60], [0.0, 0.055, 0.055, 0.025, 0.025];
+            σ = [0.01, 0.01, σ, 0.01, 0.01], n_frames = 100))[2].initial_density[1]
+        @test 1 / 3 < density(1.0) / density(0.01) < 3
     end
 
     @testset "few blinks are split or merged" begin

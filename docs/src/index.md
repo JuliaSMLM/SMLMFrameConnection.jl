@@ -104,12 +104,10 @@ frameconnect(smld;
 Two localizations are linked when their distance fits their reported uncertainties better
 than a new blink does, so uncertainties that are too small split blinks into several
 tracks. In simulations, `σ_x` and `σ_y` reported 1.25 times too small split up to 2% of the
-blinks, 1.5 times too small 1 to 11%, and 2 times too small 7 to 43%. A sample that shakes
+blinks, 1.5 times too small 1 to 11%, and 2 times too small 7 to 49%. A sample that shakes
 from frame to frame does the same. The calibration shows both: a `k_scale` well above 1, or
-a `sigma_motion_nm` that is not small against the precision. Then replace `σ_x` and `σ_y`
-by `√(σ_motion² + k_scale² σ²)` and `σ_xy` by `k_scale² σ_xy`, and connect again, until
-`k_scale` is close to 1 and `sigma_motion_nm` close to 0. In simulations with uncertainties
-2 times too small this took two rounds.
+a `sigma_motion_nm` that is not small against the precision. It corrects the uncertainties
+of the combined localizations, not the links.
 
 ## API Reference
 

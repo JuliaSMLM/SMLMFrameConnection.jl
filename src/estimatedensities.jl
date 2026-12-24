@@ -61,8 +61,11 @@ function _dataset_densities(clusterdata::Vector{Matrix{Float64}}, params::ParamS
                                           view(c, :, 4), view(c, :, 5), axes(c, 1))
         clustercenters[1, nn] = μx
         clustercenters[2, nn] = μy
+        # The error of the precise localizations: in a plain mean, one failed fit with a
+        # huge reported error would widen the circle of its whole pre-cluster.
+        n = size(c, 1)
         minradius[nn] = _DENSITY_MIN_RADIUS *
-            sqrt(Statistics.mean(view(c, :, 3)) * Statistics.mean(view(c, :, 4)))
+            (n / sum(abs2 ∘ inv, view(c, :, 3)) * (n / sum(abs2 ∘ inv, view(c, :, 4))))^(1/4)
     end
 
     # Clusters per area around each cluster, itself included: out to its k-th nearest
@@ -72,12 +75,10 @@ function _dataset_densities(clusterdata::Vector{Matrix{Float64}}, params::ParamS
     _, nndist = NearestNeighbors.knn(kdtree, clustercenters, kneighbors + 1)
     clusterdensity = zeros(nclusters)
     for nn in 1:nclusters
-        radius = maximum(nndist[nn])
-        ninside = kneighbors + 1
-        if radius < minradius[nn]
-            radius = minradius[nn]
-            ninside = NearestNeighbors.inrangecount(kdtree, clustercenters[:, nn], radius)
-        end
+        # A hair wider, so that a center at exactly this distance counts whichever way its
+        # distance was rounded.
+        radius = (1 + 1e-9) * max(maximum(nndist[nn]), minradius[nn])
+        ninside = NearestNeighbors.inrangecount(kdtree, clustercenters[:, nn], radius)
         clusterdensity[nn] = ninside / (pi * radius^2)
     end
 
