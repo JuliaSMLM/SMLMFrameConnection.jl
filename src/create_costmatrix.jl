@@ -17,6 +17,21 @@ corresponds to preventing admission of any more localizations to a cluster.
 The bottom-right "auxillary" block is the transpose of the "connection" block.
 Forbidden connections are indicated by `missing`.
 
+A link and a birth are two explanations of one observation, a localization at this
+position in this frame, and both costs are the negative log of its probability density
+per unit area:
+
+- link to a localization `Δf` frames earlier at a distance `Δr`:
+  `p_miss^(Δf-1) (1-p_miss) exp(-(k_off+k_bleach) Δf) N(Δr; 0, Σ₁+Σ₂)`. The normal density
+  `N` is what remains after integrating over the emitter's true position.
+- birth: `(1-p_miss)` times the new blinks per area and frame at the emitter density
+  around this cluster. Integrating over the new emitter's true position, for a density
+  that is even over the localization error, leaves that density unchanged, so the size of
+  the localization error does not enter.
+
+Both are per area, as in Schodt and Lidke (2021), so the links do not depend on the unit
+of length.
+
 `base_rho_on` is a precomputed unit-density on-state density curve of length
 `nframes`, shared across all clusters to avoid per-cluster allocation.
 """
@@ -81,15 +96,11 @@ function create_costmatrix(clusterdata::Vector{Matrix{Float64}},
         frm = Int32(framenum[nn])
         deltaframe_past = min(max_frame_gap, frm - startframe)
         deltaframe_future = min(max_frame_gap, nframes - frm)
-        # Localization uncertainty ellipse area (μm²) to make density dimensionless
-        # Area = π√det(Σ) where det(Σ) = σ_x²σ_y² - σ_xy²
-        det_loc = _cov_det(x_se[nn], y_se[nn], xy_cov[nn])   # > 0: the entry check holds
-        loc_area = pi * sqrt(det_loc)
         rho_off_f = rho_0 * base_rho_on[frm] * k_off / k_on
         rho_on_past = rho_0 * base_rho_on[frm - deltaframe_past]
         birthcost = -log(1-p_miss) -
-            log(rho_off_f * loc_area * (1-exp(-k_on)) * exp(-deltaframe_past*k_on) +
-                rho_on_past * loc_area * (p_miss^deltaframe_past))
+            log(rho_off_f * (1-exp(-k_on)) * exp(-deltaframe_past*k_on) +
+                rho_on_past * (p_miss^deltaframe_past))
         deathcost = -log((1-exp(-k_off)) +
             (1-exp(-k_bleach)) +
             (p_miss^deltaframe_future))

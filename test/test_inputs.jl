@@ -187,23 +187,24 @@ using Random
         @test q[1] == 1.0 && q[2] == 0.0
         # Identical localizations: the combined center is exactly their position. A sum of
         # xᵢ/n rounded six at x = 25 to 25.000000000000004; the density estimate read that
-        # as a separation from the other group's center (density 0.75 -> 3e28 per μm²)
+        # as a separation from the other group's center (a density of 3e28 per μm²)
         # and frameconnect returned 9 tracks instead of 2.
         em = [Emitter2DFit{Float64}(25.0, 25.0, 1000.0, 10.0, 0.01, 0.02, 0.0, 30.0, 3.0,
                                     f, 1, 0, f) for f in vcat(1:3, 20:25)]
         _, info = frameconnect(make_test_smld(em; n_frames = 25))
         @test info.n_tracks == 2
-        @test all(<(1.0), info.initial_density)
+        @test all(<(100.0), info.initial_density)
         # Two precluster centers equal in exact arithmetic (a symmetric set around x = 10,
         # and three at 10) but a rounding error apart: the density estimate counted the
-        # 2e-15 μm separation (density 1e29 per μm²) and returned 543 tracks instead of 2.
+        # 2e-15 μm separation (density 1e29 per μm²) and returned 543 tracks. The first group
+        # is three tracks: it jumps twice by 8 times the localization error.
         xs = vcat(fill(9.875, 180), fill(10.0, 180), fill(10.125, 180), fill(10.0, 3))
         fs = vcat(1:540, 560:562)
         em = [Emitter2DFit{Float64}(x, 25.0, 1000.0, 10.0, 1/64, 1/64, 0.0, 30.0, 3.0,
                                     f, 1, 0, f) for (x, f) in zip(xs, fs)]
         _, info = frameconnect(make_test_smld(em; n_frames = 562))
-        @test info.n_tracks == 2
-        @test all(<(1.0), info.initial_density)
+        @test info.n_tracks == 4
+        @test all(<(100.0), info.initial_density)
         # Identical covariances at coordinates near the Float64 limit: the mean is finite.
         r = SMLMFrameConnection._precision_mean([0.0, 1e308, 1e308], fill(5.0, 3),
                                                 fill(1e4, 3), fill(1e4, 3), zeros(3), 1:3)
@@ -238,13 +239,13 @@ using Random
 
     # A cluster of two localizations two frames apart (frames 2 and 4, so their birth
     # costs are finite: the on-state density is 0 at frame 1), for create_costmatrix.
-    function costcase(; initial_density, p_miss, frames = (2, 4), σ = 0.005)
+    function costcase(; initial_density, p_miss, frames = (2, 4), σ = 0.005, unit = 1.0)
         params = SMLMFrameConnection.ParamStruct()
         params.initial_density = [initial_density]
         params.k_on, params.k_off, params.k_bleach, params.p_miss = 0.01, 0.3, 0.01, p_miss
         # columns: x y σ_x σ_y σ_xy frame dataset connectID index
-        cluster = [5.0 5.0 σ σ 0.0 frames[1] 1 1 1;
-                   5.001 5.0 σ σ 0.0 frames[2] 1 1 2]
+        cluster = [5.0*unit 5.0*unit σ*unit σ*unit 0.0 frames[1] 1 1 1;
+                   5.001*unit 5.0*unit σ*unit σ*unit 0.0 frames[2] 1 1 2]
         k = params.k_on + params.k_off + params.k_bleach
         duty = params.k_on / k
         l1 = params.k_bleach * duty
@@ -253,12 +254,19 @@ using Random
         return SMLMFrameConnection.create_costmatrix([cluster], params, 1, 5, base)
     end
 
-    @testset "the birth cost follows the localization area at any size" begin
-        # The birth cost carries -log(loc_area), loc_area = π√det(Σ) = πσ² here, so σ of
-        # 1e-9 µm against 1e-3 µm adds 2·log(1e6). A floor of eps() on det held every σ
-        # below about 1e-8 µm at the floor's area.
-        birth(σ) = costcase(initial_density = 1.0, p_miss = 0.1, σ = σ)[3, 1]
-        @test birth(1e-9) - birth(1e-3) ≈ 2 * log(1e6) rtol = 1e-5
+    @testset "a link and a birth are both costs per unit area" begin
+        # The same two localizations in micrometers and in nanometers: a density per area is
+        # 1000² smaller, so a birth costs log(1000²) more, and so does a link, half of it in
+        # each of its two entries. A death has no unit.
+        um = costcase(initial_density = 1.0, p_miss = 0.1)
+        nm = costcase(initial_density = 1e-6, p_miss = 0.1, unit = 1000.0)
+        shift = log(1000^2)
+        @test nm[3, 1] - um[3, 1] ≈ shift rtol = 1e-5        # birth
+        @test nm[1, 2] - um[1, 2] ≈ shift / 2 rtol = 1e-5    # link
+        @test nm[4, 3] - um[4, 3] ≈ shift / 2 rtol = 1e-5
+        @test nm[1, 3] == um[1, 3]                           # death
+        # A birth does not depend on the localization error.
+        @test costcase(initial_density = 1.0, p_miss = 0.1, σ = 1e-9)[3, 1] == um[3, 1]
     end
 
     @testset "non-finite costs never reach the LAP solver" begin

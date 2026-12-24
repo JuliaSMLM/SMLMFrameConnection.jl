@@ -56,6 +56,8 @@ config = FrameConnectConfig(max_frame_gap=10, max_sigma_dist=3.0)
 
 **Parameter guidance:** Default values work well for standard dSTORM/PALM data. For dense samples, reduce `max_sigma_dist` to 3.0. For long dark states (dSTORM), increase `max_frame_gap` to 10-20. To discard single-frame blinks set `track_length=(2.0, Inf)`; a finite upper bound like `(2.0, 50.0)` also removes over-long tracks such as fiducials or sticky docking strands in dense DNA-PAINT.
 
+**The reported uncertainties decide what is linked.** Two localizations are linked when their distance fits their `σ_x` and `σ_y` better than a new blink does. In simulations, uncertainties reported 1.25 times too small split up to 2% of the blinks into several tracks, 1.5 times too small 3 to 8%, and 2 times too small 19 to 35%. A `k_scale` well above 1 from the calibration is the sign; correct the uncertainties and connect again.
+
 ## Output Format
 
 `frameconnect()` returns `(combined::BasicSMLD, info::FrameConnectInfo)`.

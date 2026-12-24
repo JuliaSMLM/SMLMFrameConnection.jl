@@ -101,6 +101,12 @@ frameconnect(smld;
 - `max_frame_gap`: Increase for dyes with long dark states (dSTORM: 10-20)
 - `track_length`: `(2.0, Inf)` drops single-frame blinks; `(2.0, 50.0)` also drops over-long tracks (fiducials, sticky strands). Count dropped is reported in `info.n_filtered`
 
+Two localizations are linked when their distance fits their reported uncertainties better
+than a new blink does, so uncertainties that are too small split blinks. In simulations,
+`σ_x` and `σ_y` reported 1.25 times too small split up to 2% of the blinks, 1.5 times too
+small 3 to 8%, and 2 times too small 19 to 35%. A `k_scale` well above 1 from the
+calibration is the sign; correct the uncertainties and connect again.
+
 ## API Reference
 
 ```@index
