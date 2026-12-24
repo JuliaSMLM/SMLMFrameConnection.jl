@@ -4,6 +4,13 @@
 # variance (σ_motion²) and CRLB scale factor (k²), then applies corrected
 # uncertainties: Σ_corrected = σ_motion² I + k² Σ_CRLB
 
+# A localization with a reported σ_x or σ_y above this (µm) is a failed fit: 0.1 µm is close to
+# the width of the image of a single emitter, the error of locating it from one photon. Its
+# reported uncertainty says nothing about its error, and its chi² near 0 passes the cut
+# below. It is left out by this fixed limit, not by weighting or by comparison with the other
+# localizations: where a motion term dominates, one such pair pulls the slope like tens of
+# ordinary pairs, and a limit taken from the data loses the dim localizations of a mixture.
+const _CAL_MAX_SIGMA = 0.1
 # Pairs whose chi² under the current fit exceeds the chi²(2) 99.7% point are left out
 # of the fit as mismatches.
 const _CAL_CHI2_CUT = -2 * log(0.003)
@@ -20,9 +27,12 @@ const _CAL_MAX_ITER = 100
 const _CAL_MIN_SLOPE_SIGNIF = 3.0
 # Fewest frame-to-frame pairs a calibration is applied from (after the cut).
 const _CAL_MIN_PAIRS = 100
-# Reported precisions whose range is at most this fraction of the largest are one value
-# (one bin): equal to within rounding.
+# Reported precisions whose range is at most this fraction of the largest are one value:
+# equal to within rounding.
 const _CAL_EQUAL_REL = 1e-12
+# The bins reported for diagnostic plots: at most _CAL_MAX_BINS, of at least _CAL_BIN_PAIRS.
+const _CAL_MAX_BINS = 20
+const _CAL_BIN_PAIRS = 10
 
 # chi² of a pair difference (dx, dy) under the pair covariance [sxx sxy; sxy syy] with
 # determinant `det` (given, computed without cancellation); it is chi²(2) when that
@@ -46,126 +56,90 @@ function _cut_keep(dx, dy, vx, vy, cxy, dS, A::Float64, B::Float64)
     return keep
 end
 
-# Weighted least squares of binned `observed` on binned `reported` over the pairs in
-# `keep`; `bin_of[i]` is pair i's bin. Bins with fewer than 5 pairs are skipped. Each bin
-# mean is weighted by n / v², with v = A + B * center the variance the current fit (A, B)
-# predicts: a pair's (dx² + dy²)/2 is v·chi²(2)/2, whose variance is v². Weighting by a
-# bin's own sample variance instead favors bins whose mean came out low (for chi²-like
-# values the sample mean and variance rise together), which biased k low on small data.
+# Variance the fit (A, B) predicts for a pair of reported variance `r`. A negative intercept
+# can make it small or negative at the lowest reported values; it is floored at half the
+# slope term there. (With B ≤ 0 the cut keeps only pairs whose prediction is positive.)
+_cal_predicted(A, B, r) = B > 0 ? max(A + B * r, 0.5 * B * r) : A + B * r
+
+# Variance of the sum of the pairs' terms `u`. Two pairs that share a localization
+# (`shares[i]`: pair i with pair i - 1) are correlated; all others are independent.
+function _pair_sum_var(u, shares)
+    shared = sum(u[i-1] * u[i] for i in eachindex(u) if shares[i]; init = 0.0)
+    return sum(abs2, u) + 2 * max(shared, 0.0)
+end
+
+# Weighted least squares of `observed` on `reported` over the pairs in `keep`. Each pair is
+# weighted by 1/v², with v the variance the current fit (A, B) predicts for it: a pair's
+# (dx² + dy²)/2 is v·chi²(2)/2, whose variance is v². The pairs are fitted one by one, not
+# grouped by reported value first, so no group edge depends on a few extreme values.
 # `fixA` or `fixB` holds that parameter at the given value and fits the other alone (the
-# refits of a determined free fit whose bound binds).
-# Every fit needs 3 bins: the two-parameter fit one beyond its parameters, for a standard
-# error, and a bound refit the same support as the free fit it replaces (its own cut can
-# empty bins; a refit left with fewer has not been checked against the range).
-# Returns a NamedTuple (with `n_used`, the pairs in the bins the fit used), or a String
-# naming why no fit was possible.
-function _binned_wls(reported, observed, bin_of, keep, n_bins, A, B;
-                     fixA::Union{Nothing,Float64} = nothing,
-                     fixB::Union{Nothing,Float64} = nothing)
-    bin_centers = Float64[]
-    bin_observed = Float64[]
-    bin_var = Float64[]
-    n_per_bin = Int[]
-    members = [Int[] for _ in 1:n_bins]
-    for i in eachindex(reported)
-        keep[i] && bin_of[i] > 0 && push!(members[bin_of[i]], i)
-    end
-    for m in members
-        if length(m) >= 5
-            push!(bin_centers, mean(@view reported[m]))
-            push!(bin_observed, mean(@view observed[m]))
-            push!(bin_var, var(@view observed[m]))
-            push!(n_per_bin, length(m))
-        end
-    end
-
-    n_valid_bins = length(bin_centers)
-    n_valid_bins < 3 && return "Too few valid bins ($n_valid_bins < 3)"
-
-    # WLS on binned data: weight = 1/var_of_bin_mean (model variance), normalized
-    # A negative intercept can make the prediction small or negative in the lowest bins;
-    # floor it at half the slope term there (still model-based, not the bin's own
-    # sample variance). Only a non-positive slope falls back to the sample variance.
-    var_of_bin_mean = if B > 0
-        predicted = max.(A .+ B .* bin_centers, 0.5 .* B .* bin_centers)
-        predicted .^ 2 ./ n_per_bin
-    else
-        bin_var ./ n_per_bin
-    end
-    w_model = [v > 0 ? 1.0 / v : 0.0 for v in var_of_bin_mean]
-    sum(w_model) > 0 || return "All bin weights are zero"
-    weights = w_model ./ sum(w_model) .* n_valid_bins
-
-    # Weighted R²: residual and total sums of squares both about the weighted fit, the
-    # total about the weighted mean.
-    weighted_mean = sum(weights .* bin_observed) / sum(weights)
-    ss_tot = sum(weights .* (bin_observed .- weighted_mean) .^ 2)
+# refits of a determined free fit whose bound binds). Standard errors are from the scatter
+# about the line and count the correlation of pairs that share a localization.
+# Returns a NamedTuple, or a String naming why no fit was possible.
+function _pair_wls(reported, observed, keep, shares, A, B;
+                   fixA::Union{Nothing,Float64} = nothing,
+                   fixB::Union{Nothing,Float64} = nothing)
+    x, y = reported, observed
+    n = count(keep)
+    # Only a trial fit far from the data empties the cut: a range of reported uncertainties
+    # too narrow to fix the slope (or displacements that are all zero).
+    n < 3 && return "Motion and CRLB scale not separable ($n pairs near the trial fit)"
+    x_min, x_max = extrema(@view x[keep])
+    x_max - x_min > _CAL_EQUAL_REL * x_max || return "Reported uncertainties do not vary"
+    w = [keep[i] ? 1 / _cal_predicted(A, B, x[i])^2 : 0.0 for i in eachindex(x)]
+    sw = sum(w)
+    # uA, uB: change of A and B per unit change of each pair's observed value.
     if fixA === nothing && fixB === nothing
-        # Centered at the weighted mean of the bin centers. The normal equations of
-        # (1, x) cancel when the reported precisions barely vary: their determinant is
-        # Σw·Sxx formed as a difference of two nearly equal products, which rounded to
-        # a nonzero value of a singular matrix and made the solve throw.
-        sw = sum(weights)
-        xbar = sum(weights .* bin_centers) / sw
-        ybar = sum(weights .* bin_observed) / sw
-        dxc = bin_centers .- xbar
-        Sxx = sum(weights .* dxc .^ 2)
-        # Precisions equal to within rounding share one bin (_calibration_bins), so
-        # distinct bins differ; this guards only the impossible exact zero.
-        Sxx > 0 || return "Reported precisions do not vary across bins"
-        Bfit = sum(weights .* dxc .* (bin_observed .- ybar)) / Sxx
+        # Centered at the weighted mean: the normal equations of (1, x) cancel when the
+        # reported precisions barely vary.
+        xbar, ybar = sum(w .* x) / sw, sum(w .* y) / sw
+        uB = w .* (x .- xbar) ./ sum(w .* (x .- xbar) .^ 2)
+        uA = w ./ sw .- xbar .* uB
+        Bfit = sum(uB .* (y .- ybar))
         Afit = ybar - Bfit * xbar
-        ss_res = sum(weights .* (bin_observed .- (Afit .+ Bfit .* bin_centers)) .^ 2)
-        s2 = ss_res / max(1, n_valid_bins - 2)
-        A_sigma = sqrt(max(0.0, s2 * (1 / sw + xbar^2 / Sxx)))
-        B_sigma = sqrt(max(0.0, s2 / Sxx))
     elseif fixA !== nothing
-        Afit = fixA
-        swcc = sum(weights .* bin_centers .^ 2)
-        Bfit = sum(weights .* bin_centers .* (bin_observed .- Afit)) / swcc
-        ss_res = sum(weights .* (bin_observed .- (Afit .+ Bfit .* bin_centers)) .^ 2)
-        A_sigma = 0.0
-        B_sigma = sqrt(max(0.0, ss_res / (n_valid_bins - 1) / swcc))
+        uA, uB = zero(w), w .* x ./ sum(w .* x .^ 2)
+        Afit, Bfit = fixA, sum(uB .* (y .- fixA))
     else
-        Bfit = fixB
-        Afit = sum(weights .* (bin_observed .- Bfit .* bin_centers)) / sum(weights)
-        ss_res = sum(weights .* (bin_observed .- (Afit .+ Bfit .* bin_centers)) .^ 2)
-        A_sigma = sqrt(max(0.0, ss_res / (n_valid_bins - 1) / sum(weights)))
-        B_sigma = 0.0
+        uA, uB = w ./ sw, zero(w)
+        Afit, Bfit = sum(uA .* (y .- fixB .* x)), fixB
     end
-    r_squared = ss_tot > 0 ? 1.0 - ss_res / ss_tot : NaN
-
-    return (A = Afit, B = Bfit, A_sigma = A_sigma, B_sigma = B_sigma,
-            r_squared = r_squared, bin_centers = bin_centers,
-            bin_observed = bin_observed, n_per_bin = n_per_bin, n_used = sum(n_per_bin))
+    r = y .- (Afit .+ Bfit .* x)
+    return (A = Afit, B = Bfit, A_sigma = sqrt(_pair_sum_var(uA .* r, shares)),
+            B_sigma = sqrt(_pair_sum_var(uB .* r, shares)), n_used = n)
 end
 
-# Equal-width bins, fixed across iterations, spanning the reported values in `span` (the
-# pairs the first cut keeps: one rejected pair with an outsized reported value would
-# otherwise stretch the range and crowd every kept pair into one bin). Bin b holds
-# x_min + (b-1)·w ≤ r < x_min + b·w, decided by comparison with those edges (not by
-# rounding (r - x_min)/w, which can put a value on an edge in the bin below), and the last
-# bin everything from its lower edge to x_max. Values outside the span get bin 0 and stay
-# out of the fit: a pair the first cut rejected could otherwise rejoin an end bin far from
-# its other members, whose weight assumes they share one variance. Selecting pairs by
-# their reported value does not bias the fit. Values whose range is at most
-# _CAL_EQUAL_REL of the largest are one value in one bin: split one ulp apart, their bins
-# carry no slope.
-function _calibration_bins(reported, n_bins, span = reported)
-    x_min, x_max = extrema(span)
-    inspan(r) = x_min <= r <= x_max
-    x_max - x_min > _CAL_EQUAL_REL * x_max || return [inspan(r) ? 1 : 0 for r in reported]
-    w = (x_max - x_min) / n_bins
-    edges = [x_min + b * w for b in 1:n_bins-1]
-    return [inspan(r) ? searchsortedlast(edges, r) + 1 : 0 for r in reported]
+# The fitted pairs in bins of about equal numbers of pairs, in order of reported value, for
+# diagnostic plots; the fit does not use them. Equal values share a bin. Also the R² of the
+# bin means about the line A + B·x, each weighted by its pairs' predicted variances.
+function _calibration_bins(reported, observed, keep, A, B)
+    order = sort(findall(keep); by = i -> reported[i])
+    n = length(order)
+    x = reported[order]
+    size = max(_CAL_BIN_PAIRS, cld(n, _CAL_MAX_BINS))
+    starts = [1]
+    while true
+        k = starts[end] + size - 1                          # last pair of a full bin
+        k = k < n ? searchsortedlast(x, x[k]) + 1 : n + 1   # the next larger value
+        n + 1 - k >= _CAL_BIN_PAIRS || break
+        push!(starts, k)
+    end
+    bins = [order[a:b-1] for (a, b) in zip(starts, [starts[2:end]; n + 1])]
+    centers = [mean(@view reported[m]) for m in bins]
+    means = [mean(@view observed[m]) for m in bins]
+    w = [length(m) / mean(_cal_predicted(A, B, reported[i])^2 for i in m) for m in bins]
+    ss_tot = sum(w .* (means .- sum(w .* means) / sum(w)) .^ 2)
+    ss_res = sum(w .* (means .- (A .+ B .* centers)) .^ 2)
+    return (centers = centers, observed = means, counts = length.(bins),
+            r_squared = ss_tot > 0 ? 1 - ss_res / ss_tot : NaN)
 end
 
-# Iterate cut, truncation-corrected binned fit, and weights from (A, B) to a fixed
-# point; `fixA`/`fixB` as in `_binned_wls`. `dx`, `dy` are the pair differences, `vx`,
+# Iterate cut, truncation-corrected fit, and weights from (A, B) to a fixed
+# point; `fixA`/`fixB` as in `_pair_wls`. `dx`, `dy` are the pair differences, `vx`,
 # `vy`, `cxy` the sums of the pair's reported variances and covariances, `dS` the
 # determinant of that sum (_pair_cov_det). Returns (fit, keep, converged).
-function _iterate_calibration(reported, observed, bin_of, n_bins, dx, dy, vx, vy, cxy, dS,
-                              A, B; fixA = nothing, fixB = nothing)
+function _iterate_calibration(reported, observed, shares, dx, dy, vx, vy, cxy, dS, A, B;
+                              fixA = nothing, fixB = nothing)
     fit = "No calibration fit was attempted"
     keep = trues(length(reported))
     converged = false
@@ -178,8 +152,7 @@ function _iterate_calibration(reported, observed, bin_of, n_bins, dx, dy, vx, vy
         # A² + A·B·(vx + vy) + B²·det(Σ₁ + Σ₂), is a sum of non-negative terms.
         Ac = max(A, 0.0)
         keep = _cut_keep(dx, dy, vx, vy, cxy, dS, Ac, B)
-        fit = _binned_wls(reported, observed, bin_of, keep, n_bins, A, B;
-                          fixA = fixA, fixB = fixB)
+        fit = _pair_wls(reported, observed, keep, shares, A, B; fixA = fixA, fixB = fixB)
         fit isa String && break
         done = abs(fit.B - B) <= 1e-6 * max(1.0, abs(B)) &&
                abs(fit.A - A) <= 1e-6 * max(1.0, mean(reported))
@@ -198,22 +171,25 @@ calibration parameters.
 
 Collects consecutive-frame pairs within each track, computes observed positional
 variance vs CRLB variance, and fits the model: `observed_var = A + B * CRLB_var`
-using weighted least squares on binned data. `A = 2σ_motion²` (both localizations of a
+using weighted least squares over the pairs. `A = 2σ_motion²` (both localizations of a
 pair carry motion jitter) and `B = k²`. Pairs whose chi² under the current fit (with the
 pair's full covariance, σ_xy included) exceeds the chi²(2) 99.7% point are left out as
-mismatches; the truncated bin means are corrected for the variance the cut removes, and
-the fit iterates to convergence.
+mismatches; the observed variances are corrected for the pairs the cut removes, and the fit
+iterates to convergence. The bins in the result are for diagnostic plots; the fit does not
+use them.
+
+Pairs with a localization that reports σ_x or σ_y above 0.1 μm are not used: an uncertainty
+near the width of a single emitter's image marks a failed fit.
 
 The fit is applied only when it separates the two terms: slope positive and at least 3
-standard errors, and R² ≥ 0.1. A determined fit whose bound binds (A < 0, or B < 1 with
+standard errors. A determined fit whose bound binds (A < 0, or B < 1 with
 `clamp_k_to_one`) is refit with that parameter held at its bound.
 
 Falls back gracefully (returns `calibration_applied=false`, with the reason in `warning`)
-if fewer than 100 frame-to-frame pairs are available, the reported precisions fill fewer
-than 3 bins (reported precisions whose range is at most 1e-12 of the largest are one
-value, one bin), the fit cannot separate the two terms (a narrow range of reported
-precisions, or a dominant motion term), a bound refit keeps fewer than 3 bins after its
-own cut, or fewer than 100 pairs remain in the applied fit after the cut.
+if fewer than 100 such pairs are available, the reported precisions are one
+value (their range is at most 1e-12 of the largest), the fit cannot separate the two terms
+(a narrow range of reported precisions, or a dominant motion term), or fewer than 100
+pairs remain in the applied fit after the cut.
 """
 function analyze_calibration(smld::BasicSMLD{T,E},
                              config::CalibrationConfig) where {T, E<:SMLMData.AbstractEmitter}
@@ -239,6 +215,8 @@ function analyze_calibration(smld::BasicSMLD{T,E},
     var_y_vec = Float64[]
     cov_xy_vec = Float64[]  # sum of CRLB covariances σ_xy for pair
     det_vec = Float64[]     # determinant of the pair's summed CRLB covariance
+    shares_vec = Bool[]     # the pair shares a localization with the pair before it
+    n_failed = 0            # pairs left out for a failed fit
     n_tracks_used = 0
     frame_shifts = Dict{Int, Vector{NTuple{2,Float64}}}()
 
@@ -248,6 +226,7 @@ function analyze_calibration(smld::BasicSMLD{T,E},
         # Sort by frame within track
         sorted = sort(indices, by=i -> emitters[i].frame)
         n_before = length(dx_vec)
+        last_pair = 0   # j of the track's last pair used
 
         for j in 1:(length(sorted) - 1)
             i1, i2 = sorted[j], sorted[j+1]
@@ -256,6 +235,10 @@ function analyze_calibration(smld::BasicSMLD{T,E},
             # Only consecutive frames in same dataset
             e1.dataset != e2.dataset && continue
             abs(e2.frame - e1.frame) != 1 && continue
+            if max(e1.σ_x, e1.σ_y, e2.σ_x, e2.σ_y) > _CAL_MAX_SIGMA
+                n_failed += 1
+                continue
+            end
 
             # Each field promoted to Float64 before any arithmetic: squares and sums
             # formed in Float32 can turn two positive-definite covariances into a pair
@@ -266,6 +249,8 @@ function analyze_calibration(smld::BasicSMLD{T,E},
             vy = Float64(e1.σ_y)^2 + Float64(e2.σ_y)^2
             cxy = Float64(e1.σ_xy) + Float64(e2.σ_xy)
 
+            push!(shares_vec, last_pair > 0 && last_pair == j - 1)
+            last_pair = j
             push!(dx_vec, dx)
             push!(dy_vec, dy)
             push!(var_x_vec, vx)
@@ -301,7 +286,9 @@ function analyze_calibration(smld::BasicSMLD{T,E},
     # Fallback: not enough data
     if n_pairs < _CAL_MIN_PAIRS
         return _fallback_result(mean_chi2, n_pairs, n_tracks_used, frame_shifts,
-                                "Too few frame-to-frame pairs ($n_pairs < $_CAL_MIN_PAIRS)")
+                                "Too few frame-to-frame pairs ($n_pairs < $_CAL_MIN_PAIRS)" *
+                                (n_failed == 0 ? "" : "; $n_failed left out for an " *
+                                 "uncertainty above $_CAL_MAX_SIGMA μm"))
     end
 
     # Model, per axis, for the difference of two consecutive localizations of one
@@ -310,7 +297,7 @@ function analyze_calibration(smld::BasicSMLD{T,E},
     #
     # Fit robustly to mismatched pairs (double fits, wrong links) without biasing the
     # scale: a pair is left out when its chi² under the CURRENT fit exceeds the
-    # chi²(2) 99.7% point, the truncated bin means are divided by the factor the
+    # chi²(2) 99.7% point, the observed variances are divided by the factor the
     # truncation removes, and the fit repeats until it settles. A fixed cut on the
     # uncalibrated chi² (the earlier method) removes exactly the large pairs that
     # carry the excess when the CRLB is too small, and biases k toward 1.
@@ -320,10 +307,6 @@ function analyze_calibration(smld::BasicSMLD{T,E},
     det_nm4 = det_vec .* 1e12
     dx_nm = dx_vec .* 1e3
     dy_nm = dy_vec .* 1e3
-    # Reported value per pair and its bin, in the same arithmetic as before this
-    # calibration was reworked: equal values must land in one bin, and a value on a bin
-    # edge in the same bin as before (another order of operations can round two equal
-    # sums apart, or across an edge, and drop a bin).
     reported_all = ((var_x_vec .+ var_y_vec) ./ 2) .* 1e6
     observed_all = (((dx_vec .^ 2 .+ dy_vec .^ 2) ./ 2) .* 1e6) ./ _CAL_TRUNC_FACTOR
 
@@ -332,63 +315,45 @@ function analyze_calibration(smld::BasicSMLD{T,E},
     A = 0.0
     B = median(z_raw) / (2 * log(2))
 
-    # Bins span the pairs the first cut keeps (at least half: B is set from the median);
-    # pairs outside that span are left out of the fit.
-    n_bins = 20
-    bin_of = _calibration_bins(reported_all, n_bins,
-                               reported_all[z_raw .<= _CAL_CHI2_CUT * B])
-
-    iter(A0, B0; kw...) = _iterate_calibration(reported_all, observed_all, bin_of, n_bins,
+    iter(A0, B0; kw...) = _iterate_calibration(reported_all, observed_all, shares_vec,
                                                dx_nm, dy_nm, vx_nm2, vy_nm2, cxy_nm2,
                                                det_nm4, A0, B0; kw...)
     fallback(msg, n) = _fallback_result(mean_chi2, n, n_tracks_used, frame_shifts, msg)
     too_few(n) = "Too few pairs in the fit after the chi² cut ($n < $_CAL_MIN_PAIRS)"
-    # Pairs a fit actually used: kept by the cut and in a bin with enough pairs. When the
-    # fit failed, the same count for the pairs its last cut kept (`kept`).
-    function in_bins(kept)
-        counts = zeros(Int, n_bins)
-        for i in eachindex(kept)
-            kept[i] && bin_of[i] > 0 && (counts[bin_of[i]] += 1)
-        end
-        return sum(c for c in counts if c >= 5; init = 0)
-    end
-    used(f) = f isa String ? 0 : f.n_used
 
     fit, keep, converged = iter(A, B)
-    # No fit when the reported precisions fill fewer than 3 bins (a narrow or single
-    # value).
-    fit isa String && return fallback(fit, in_bins(keep))
+    # No fit when the reported precisions are one value.
+    fit isa String && return fallback(fit, count(keep))
     free = fit   # reported as A, B, errors, R² and the bins
+    bins = _calibration_bins(reported_all, observed_all, keep, free.A, free.B)
 
     # The free fit separates a motion term from the CRLB scale only when its slope is
-    # positive and determined (B > 0, B ≥ 3 standard errors, R² ≥ 0.1). When it is not,
+    # positive and determined (B > 0, B ≥ 3 standard errors). When it is not,
     # the reported precisions span too narrow a range to tell the two terms apart, or a
     # motion term dominates and the observed variance barely changes with the CRLB: the
     # calibration falls back rather than apply an undetermined split.
-    determined = free.B > 0 && free.B >= _CAL_MIN_SLOPE_SIGNIF * free.B_sigma &&
-                 free.r_squared >= 0.1
+    determined = free.B > 0 && free.B >= _CAL_MIN_SLOPE_SIGNIF * free.B_sigma
     determined || return fallback("Motion and CRLB scale not separable (free fit: B = " *
-        "$(round(free.B, sigdigits=3)) ± $(round(free.B_sigma, sigdigits=3)), " *
-        "R² = $(round(free.r_squared, digits=3)))", used(free))
+        "$(round(free.B, sigdigits=3)) ± $(round(free.B_sigma, sigdigits=3)))", free.n_used)
     # A determined free fit with A < 0 refits the scale alone: the bound σ_motion² ≥ 0
     # binds, and keeping the slope fitted jointly with the negative intercept moves the
     # applied variance away from the data.
     if fit.A < 0
         fit, keep, conv = iter(0.0, fit.B; fixA = 0.0)
         converged &= conv
-        fit isa String && return fallback("Refit with σ_motion = 0: $fit", in_bins(keep))
+        fit isa String && return fallback("Refit with σ_motion = 0: $fit", count(keep))
     end
     if config.clamp_k_to_one && fit.B < 1
         fit, keep, conv = iter(max(fit.A, 0.0), 1.0; fixB = 1.0)
         converged &= conv
-        fit isa String && return fallback("Refit with k = 1: $fit", in_bins(keep))
+        fit isa String && return fallback("Refit with k = 1: $fit", count(keep))
         if fit.A < 0   # both bounds bind: the CRLB as reported, no motion term
             fit = merge(fit, (A = 0.0, A_sigma = 0.0))
         end
     end
     # Every refit runs its own cut: the applied fit, not only the free one, must use
-    # enough pairs (kept by its cut and in its bins).
-    n_pairs = used(fit)
+    # enough pairs (kept by its cut).
+    n_pairs = fit.n_used
     n_pairs < _CAL_MIN_PAIRS && return fallback(too_few(n_pairs), n_pairs)
     # Applied: within the bounds (A ≥ 0; B ≥ 1 with the clamp). Fit was in nm².
     A_applied, B_applied = fit.A, fit.B
@@ -397,13 +362,13 @@ function analyze_calibration(smld::BasicSMLD{T,E},
 
     # Reported fit: the free two-parameter fit (A, B, errors, R², bins), so the line
     # A + B·x goes through the stored bins. Converted from nm² to μm².
-    (; A, B, A_sigma, B_sigma, r_squared, bin_centers, bin_observed, n_per_bin) = free
+    (; A, B, A_sigma, B_sigma) = free
 
     return CalibrationResult(
         sigma_motion_nm, k_scale,
-        A * 1e-6, B, A_sigma * 1e-6, B_sigma, r_squared, mean_chi2,
+        A * 1e-6, B, A_sigma * 1e-6, B_sigma, bins.r_squared, mean_chi2,
         n_pairs, n_tracks_used, 0,   # n_tracks_filtered: the track filter is ignored
-        bin_centers .* 1e-6, bin_observed .* 1e-6, copy(n_per_bin), frame_shifts,
+        bins.centers .* 1e-6, bins.observed .* 1e-6, bins.counts, frame_shifts,
         true, converged ? "" :
               "Calibration fit did not converge in $(_CAL_MAX_ITER) iterations; the last fit was applied",
         A_applied * 1e-6, B_applied
