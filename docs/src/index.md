@@ -6,6 +6,21 @@ CurrentModule = SMLMFrameConnection
 
 Frame-connection for 2D single molecule localization microscopy (SMLM) data: linking localizations from the same fluorophore blinking event across consecutive frames into single, higher-precision localizations. Uses spatiotemporal LAP assignment to optimally connect temporally adjacent detections based on spatial proximity and estimated blinking kinetics. See [Schodt & Lidke 2021](https://doi.org/10.3389/fbinf.2021.724325).
 
+!!! warning "Molecules must stay in place"
+    Frame connection reads the localizations of one blink as repeated measurements of one
+    position and combines them into that position. It does not track molecules that move:
+    the path of a diffusing molecule is split into many short tracks, often one frame long,
+    so a track is not a trajectory and the number of tracks is not the number of molecules.
+    In a simulation of 40 molecules that diffuse at 0.15 μm²/s, seen in 100 frames at 50
+    frames per second with a precision of 4 to 10 nm, `frameconnect` returned about 2,700
+    tracks. Use a single-particle tracking program for such data.
+
+    With `calibration = CalibrationConfig()`, `frameconnect` logs a warning when the result
+    looks like moving molecules: uncertainties scaled by 1.75 or more (`k_scale`) while more
+    than half of the tracks hold one localization, or by 3 or more. Slow molecules, whose
+    tracks break less often, may not set it off, and without a calibration there is no such
+    warning.
+
 ## Installation
 
 ```julia

@@ -27,6 +27,16 @@ const _CAL_MAX_ITER = 100
 const _CAL_MIN_SLOPE_SIGNIF = 3.0
 # Fewest frame-to-frame pairs a calibration is applied from (after the cut).
 const _CAL_MIN_PAIRS = 100
+# The signs of molecules that move (see _moving_warning): a scale k of _CAL_MOVING_K or more
+# from tracks of which more than half hold one localization, or of _CAL_MOVING_K_ALONE or
+# more from any tracks. On SMLMSim data with mostly one-localization tracks, diffusing
+# molecules gave k from 1.97 to 3.1, and immobile molecules at most 1.05 when their reported
+# precision was right and at most 1.66 when it was 1.6 times too small. With a max_sigma_dist
+# of 20 or 50 diffusing molecules can keep longer tracks. Their k was then 4 to 9, or near 1
+# with the movement in σ_motion instead, which gives no warning; immobile molecules gave at
+# most 2.63, with a reported precision 3 times too small.
+const _CAL_MOVING_K = 1.75
+const _CAL_MOVING_K_ALONE = 3.0
 # Reported precisions whose range is at most this fraction of the largest are one value:
 # equal to within rounding.
 const _CAL_EQUAL_REL = 1e-12
@@ -134,6 +144,24 @@ function _calibration_bins(reported, observed, keep, A, B)
             r_squared = ss_tot > 0 ? 1 - ss_res / ss_tot : NaN)
 end
 
+# The text of the warning for a calibration that molecules in motion can explain, or "".
+# Frame connection links a localization to the next only within a few times their
+# uncertainties. A molecule that moves farther than that between two frames is split over
+# many tracks, often of one localization, and the links that remain are its shortest steps:
+# they are larger than the reported uncertainties allow, and the fit reads them as a scale k
+# far above 1. `track_lengths` are the numbers of localizations per track.
+function _moving_warning(k_scale, track_lengths)
+    single = count(==(1), track_lengths) / length(track_lengths)
+    (k_scale >= _CAL_MOVING_K && single > 0.5) || k_scale >= _CAL_MOVING_K_ALONE || return ""
+    k = round(k_scale, digits = 1)
+    return "The molecules may be moving: the calibration scales the reported uncertainties " *
+           "by $k, and $(round(Int, 100 * single))% of the tracks hold one localization. " *
+           "Frame connection is for molecules that stay in place. It splits the path of a " *
+           "moving molecule into many tracks, and the calibration then measures the movement, " *
+           "not the precision. If the molecules do not move, their reported uncertainties are " *
+           "about $k times too small"
+end
+
 # Iterate cut, truncation-corrected fit, and weights from (A, B) to a fixed
 # point; `fixA`/`fixB` as in `_pair_wls`. `dx`, `dy` are the pair differences, `vx`,
 # `vy`, `cxy` the sums of the pair's reported variances and covariances, `dS` the
@@ -190,6 +218,10 @@ if fewer than 100 such pairs are available, the reported precisions are one
 value (their range is at most 1e-12 of the largest), the fit cannot separate the two terms
 (a narrow range of reported precisions, or a dominant motion term), or fewer than 100
 pairs remain in the applied fit after the cut.
+
+Logs a warning, and puts the same text in `warning`, when the applied fit gives k ≥ 1.75 and
+more than half of the tracks hold one localization, or k ≥ 3: the signs of molecules that
+move, which frame connection does not handle. The fit is applied all the same.
 """
 function analyze_calibration(smld::BasicSMLD{T,E},
                              config::CalibrationConfig) where {T, E<:SMLMData.AbstractEmitter}
@@ -360,6 +392,15 @@ function analyze_calibration(smld::BasicSMLD{T,E},
     sigma_motion_nm = sqrt(A_applied / 2)   # A is the pair intercept 2·σ_motion²
     k_scale = sqrt(B_applied)                # B is k²
 
+    warnings = String[]
+    converged || push!(warnings, "Calibration fit did not converge in $(_CAL_MAX_ITER) " *
+                                 "iterations; the last fit was applied")
+    moving = _moving_warning(k_scale, length.(values(track_map)))
+    if !isempty(moving)
+        @warn "frameconnect calibration: $moving."
+        push!(warnings, moving)
+    end
+
     # Reported fit: the free two-parameter fit (A, B, errors, R², bins), so the line
     # A + B·x goes through the stored bins. Converted from nm² to μm².
     (; A, B, A_sigma, B_sigma) = free
@@ -369,8 +410,7 @@ function analyze_calibration(smld::BasicSMLD{T,E},
         A * 1e-6, B, A_sigma * 1e-6, B_sigma, bins.r_squared, mean_chi2,
         n_pairs, n_tracks_used, 0,   # n_tracks_filtered: the track filter is ignored
         bins.centers .* 1e-6, bins.observed .* 1e-6, bins.counts, frame_shifts,
-        true, converged ? "" :
-              "Calibration fit did not converge in $(_CAL_MAX_ITER) iterations; the last fit was applied",
+        true, join(warnings, "; "),
         A_applied * 1e-6, B_applied
     )
 end

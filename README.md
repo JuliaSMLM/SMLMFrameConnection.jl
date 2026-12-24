@@ -7,6 +7,8 @@
 
 Frame-connection for single-molecule localization microscopy: linking localizations from the same fluorophore blinking event across consecutive frames into single, higher-precision localizations. Uses spatiotemporal LAP assignment to optimally connect temporally adjacent detections based on spatial proximity and estimated blinking kinetics.
 
+**Molecules must stay in place.** Frame connection reads the localizations of one blink as repeated measurements of one position and combines them into that position. It does not track molecules that move: the path of a diffusing molecule is split into many short tracks, often one frame long, so a track is not a trajectory and the number of tracks is not the number of molecules. Use a single-particle tracking program for such data.
+
 ## Installation
 
 ```julia
@@ -39,7 +41,7 @@ For complete SMLM workflows (detection + fitting + frame-connection + rendering)
 | `max_frame_gap` | 5 | Maximum frame gap for temporal adjacency |
 | `max_neighbors` | 2 | Maximum nearest-neighbors for precluster membership |
 | `track_length` | `nothing` | Inclusive `(min, max)` range on localizations per track; tracks outside it are dropped (`nothing` disables). `info.n_filtered` reports the count dropped |
-| `calibration` | `nothing` | `CalibrationConfig()` fits the CRLB scale `k` and a motion term `σ_motion` from consecutive localizations in tracks and applies `Σ = σ_motion² I + k² Σ_CRLB` before combining; results in `info.calibration` |
+| `calibration` | `nothing` | `CalibrationConfig()` fits the CRLB scale `k` and a motion term `σ_motion` from consecutive localizations in tracks and applies `Σ = σ_motion² I + k² Σ_CRLB` before combining; results in `info.calibration`. Logs a warning when the fit looks like molecules that move |
 
 **Input:** `Emitter2DFit` localizations (2D only) with finite `x`, `y`; finite `σ_x`, `σ_y` > 0; a positive-definite covariance (`|σ_xy| < σ_x σ_y`); for `frameconnect`, `frame` ≥ 1 and `n_frames` ≥ the largest frame (or 0). Other input is refused with an `ArgumentError`. Input order does not matter.
 
