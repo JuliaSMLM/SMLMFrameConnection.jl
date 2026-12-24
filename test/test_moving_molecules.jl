@@ -50,7 +50,7 @@ using Statistics
         @test info.n_tracks > 1000          # for 40 molecules
         @test single(info) > 0.5
         @test info.calibration.calibration_applied
-        @test info.calibration.k_scale > 1.5
+        @test info.calibration.k_scale > 1.55
         @test occursin("molecules may be moving", info.calibration.warning)
     end
 
@@ -96,8 +96,8 @@ using Statistics
         @test occursin("scales the reported uncertainties by 2.5, and 67% of the tracks",
                        f(2.5, [1, 1, 3]))
         @test f(2.5, [1, 1, 3, 3]) == ""    # half, not more
-        @test f(1.4, [1, 1, 3]) == ""
-        @test f(1.5, [1, 1, 3]) != ""
+        @test f(1.5, [1, 1, 3]) == ""
+        @test f(1.55, [1, 1, 3]) != ""
         @test f(2.9, [1, 3, 3]) == ""
         @test f(3.0, [1, 3, 3]) != ""
     end

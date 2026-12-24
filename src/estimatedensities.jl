@@ -12,6 +12,8 @@ Estimate local emitter densities for clusters in `smld` and `clusterdata`.
 The initial local densities `initial_density` around each pre-cluster present in
 `smld`/`clusterdata` are estimated based on the local density of pre-clusters
 in the same dataset as well as some of the rate parameters provided in `params`.
+Pre-clusters are counted out to the `params.n_density_neighbors`-th nearest one, but
+over at least 10 localization errors.
 Datasets are kept apart because localizations are linked only within one, and the
 same emitters imaged again in another dataset are not additional emitters.
 """
@@ -74,19 +76,21 @@ function _dataset_densities(clusterdata::Vector{Matrix{Float64}}, params::ParamS
         ninside = kneighbors + 1
         if radius < minradius[nn]
             radius = minradius[nn]
-            ninside = length(NearestNeighbors.inrange(kdtree, clustercenters[:, nn], radius))
+            ninside = NearestNeighbors.inrangecount(kdtree, clustercenters[:, nn], radius)
         end
         clusterdensity[nn] = ninside / (pi * radius^2)
     end
 
-    # Estimate the density of underlying emitters based on cluster density.
+    # Estimate the density of underlying emitters based on cluster density. A recording of
+    # one frame holds no link; counted as two frames, its density is finite.
+    duration = max(maxframe - 1.0, 1.0)
     dutycycle = params.k_on / (params.k_on + params.k_off + params.k_bleach)
     lambda1 = params.k_bleach * dutycycle
     lambda2 = (params.k_on + params.k_off + params.k_bleach) - lambda1
     initial_density = clusterdensity *
                      (1.0 / dutycycle) * (1.0 / params.k_off) * (1.0 / (1.0 - params.p_miss)) ./
-                     ((1.0 / lambda1) * (1.0 - exp(-lambda1 * (maxframe - 1.0))) -
-                      (1.0 / lambda2) * (1.0 - exp(-lambda2 * (maxframe - 1.0))))
+                     ((1.0 / lambda1) * (1.0 - exp(-lambda1 * duration)) -
+                      (1.0 / lambda2) * (1.0 - exp(-lambda2 * duration)))
 
     return initial_density
 end

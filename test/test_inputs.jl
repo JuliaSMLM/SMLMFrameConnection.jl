@@ -235,6 +235,7 @@ using Random
                               n_frames = 1)
         combined, info = frameconnect(smld)
         @test info.n_combined == 2
+        @test all(isfinite, info.initial_density)
     end
 
     # A cluster of two localizations two frames apart (frames 2 and 4, so their birth

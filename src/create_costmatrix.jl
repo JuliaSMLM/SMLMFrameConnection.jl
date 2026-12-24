@@ -24,13 +24,16 @@ per unit area:
 - link to a localization `Δf` frames earlier at a distance `Δr`:
   `p_miss^(Δf-1) (1-p_miss) exp(-(k_off+k_bleach) Δf) N(Δr; 0, Σ₁+Σ₂)`. The normal density
   `N` is what remains after integrating over the emitter's true position.
-- birth: `(1-p_miss)` times the new blinks per area and frame at the emitter density
-  around this cluster. Integrating over the new emitter's true position, for a density
-  that is even over the localization error, leaves that density unchanged, so the size of
-  the localization error does not enter.
+- birth: `(1-p_miss)` times the emitters per area that turn on in this frame, or that were
+  on before and missed in every frame looked back on, at the emitter density around this
+  cluster. Integrating over the new emitter's true position, for a density that is even
+  over the localization error, leaves that density unchanged, so the size of the
+  localization error does not enter.
 
-Both are per area, as in Schodt and Lidke (2021), so the links do not depend on the unit
-of length.
+A link takes the place of one birth and of the death of the earlier localization, the
+probability that its emitter turned off, bleached or was missed in every later frame looked
+at, which has no unit. Link and birth are both per area, as in Schodt and Lidke (2021), so
+the links do not depend on the unit of length.
 
 `base_rho_on` is a precomputed unit-density on-state density curve of length
 `nframes`, shared across all clusters to avoid per-cluster allocation.

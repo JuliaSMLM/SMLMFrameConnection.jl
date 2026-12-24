@@ -12,7 +12,7 @@ Frame-connection for 2D single molecule localization microscopy (SMLM) data: lin
     molecule that moves farther than a few times its precision between two frames is split
     into many short tracks, often one frame long: in a simulation of 40 molecules that
     diffuse at 0.15 μm²/s, seen in 100 frames at 50 frames per second with a precision of 4
-    to 10 nm, `frameconnect` returned about 2,700 tracks. A slower molecule stays in one
+    to 10 nm, `frameconnect` returned about 3,400 tracks. A slower molecule stays in one
     track, and its path is averaged into one position with an uncertainty far smaller than
     the path. Use a single-particle tracking program for such data.
 
@@ -102,10 +102,14 @@ frameconnect(smld;
 - `track_length`: `(2.0, Inf)` drops single-frame blinks; `(2.0, 50.0)` also drops over-long tracks (fiducials, sticky strands). Count dropped is reported in `info.n_filtered`
 
 Two localizations are linked when their distance fits their reported uncertainties better
-than a new blink does, so uncertainties that are too small split blinks. In simulations,
-`σ_x` and `σ_y` reported 1.25 times too small split up to 2% of the blinks, 1.5 times too
-small 3 to 8%, and 2 times too small 19 to 35%. A `k_scale` well above 1 from the
-calibration is the sign; correct the uncertainties and connect again.
+than a new blink does, so uncertainties that are too small split blinks into several
+tracks. In simulations, `σ_x` and `σ_y` reported 1.25 times too small split up to 2% of the
+blinks, 1.5 times too small 1 to 11%, and 2 times too small 7 to 43%. A sample that shakes
+from frame to frame does the same. The calibration shows both: a `k_scale` well above 1, or
+a `sigma_motion_nm` that is not small against the precision. Then replace `σ_x` and `σ_y`
+by `√(σ_motion² + k_scale² σ²)` and `σ_xy` by `k_scale² σ_xy`, and connect again, until
+`k_scale` is close to 1 and `sigma_motion_nm` close to 0. In simulations with uncertainties
+2 times too small this took two rounds.
 
 ## API Reference
 

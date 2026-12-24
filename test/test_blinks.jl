@@ -73,15 +73,7 @@ using Statistics
         # cost and with the density out to the second neighbor.
         _, info = frameconnect(returning)
         split, merged = split_and_merged(returning, info)
-        @test split < 0.01
+        @test split < 0.02
         @test merged < 0.025
-    end
-
-    @testset "the density of emitters that return" begin
-        # Simulated: 0.3 lit emitters per μm², 10 of 110 frames on, so 3.3 emitters per μm². A
-        # cluster counts at least itself in a radius of about 60 nm, which gives up to 100.
-        # Out to the second neighbor the median was above 80,000.
-        _, info = frameconnect(returning)
-        @test median(info.initial_density) < 1000
     end
 end

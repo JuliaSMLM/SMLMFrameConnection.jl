@@ -36,7 +36,7 @@ For complete SMLM workflows (detection + fitting + frame-connection + rendering)
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `n_density_neighbors` | 2 | Nearest preclusters for local density estimation |
+| `n_density_neighbors` | 2 | Nearest preclusters for local density estimation, but over at least 10 localization errors |
 | `max_sigma_dist` | 5.0 | Sigma multiplier for preclustering distance threshold |
 | `max_frame_gap` | 5 | Maximum frame gap for temporal adjacency |
 | `max_neighbors` | 2 | Maximum nearest-neighbors for precluster membership |
@@ -56,7 +56,7 @@ config = FrameConnectConfig(max_frame_gap=10, max_sigma_dist=3.0)
 
 **Parameter guidance:** Default values work well for standard dSTORM/PALM data. For dense samples, reduce `max_sigma_dist` to 3.0. For long dark states (dSTORM), increase `max_frame_gap` to 10-20. To discard single-frame blinks set `track_length=(2.0, Inf)`; a finite upper bound like `(2.0, 50.0)` also removes over-long tracks such as fiducials or sticky docking strands in dense DNA-PAINT.
 
-**The reported uncertainties decide what is linked.** Two localizations are linked when their distance fits their `σ_x` and `σ_y` better than a new blink does. In simulations, uncertainties reported 1.25 times too small split up to 2% of the blinks into several tracks, 1.5 times too small 3 to 8%, and 2 times too small 19 to 35%. A `k_scale` well above 1 from the calibration is the sign; correct the uncertainties and connect again.
+**The reported uncertainties decide what is linked.** Two localizations are linked when their distance fits their `σ_x` and `σ_y` better than a new blink does, so uncertainties that are too small split blinks into several tracks. In simulations, uncertainties reported 1.25 times too small split up to 2% of the blinks, 1.5 times too small 1 to 11%, and 2 times too small 7 to 43%. A sample that shakes from frame to frame does the same. The calibration shows both: a `k_scale` well above 1, or a `sigma_motion_nm` that is not small against the precision. Then replace `σ_x` and `σ_y` by `√(σ_motion² + k_scale² σ²)` and `σ_xy` by `k_scale² σ_xy`, and connect again, until `k_scale` is close to 1 and `sigma_motion_nm` close to 0. In simulations with uncertainties 2 times too small this took two rounds.
 
 ## Output Format
 
@@ -73,7 +73,7 @@ config = FrameConnectConfig(max_frame_gap=10, max_sigma_dist=3.0)
 | `info.k_off` | Estimated off rate (1/frame) |
 | `info.k_bleach` | Estimated bleach rate (1/frame) |
 | `info.p_miss` | Probability of missed detection |
-| `info.initial_density` | Density estimate per cluster (emitters/μm²) |
+| `info.initial_density` | Density estimate per cluster (emitters/μm²); for an isolated emitter an upper limit, one cluster in a circle of 10 localization errors |
 | `info.elapsed_s` | Wall time (seconds) |
 | `info.algorithm` | Algorithm used (`:lap`) |
 | `info.n_preclusters` | Number of preclusters formed |
