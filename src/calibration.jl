@@ -31,9 +31,9 @@ const _CAL_MIN_PAIRS = 100
 # from tracks of which more than half hold one localization, or of _CAL_MOVING_K_ALONE or
 # more from any tracks. The limits separate the cases simulated with SMLMSim: diffusing
 # molecules, and immobile ones whose reported precision is about right. Of these, clusters
-# with blinks much shorter than a frame come closest: links between neighbors gave k just
-# below 2. Other data can differ.
-const _CAL_MOVING_K = 2.0
+# with blinks much shorter than a frame come closest: links between neighbors gave k up to
+# 1.54. Other data can differ.
+const _CAL_MOVING_K = 1.55
 const _CAL_MOVING_K_ALONE = 3.0
 # Reported precisions whose range is at most this fraction of the largest are one value:
 # equal to within rounding.

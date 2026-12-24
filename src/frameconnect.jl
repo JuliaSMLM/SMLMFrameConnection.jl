@@ -26,7 +26,8 @@ using their MLE position estimate assuming Gaussian noise.
 
 # Keyword Arguments (equivalent to FrameConnectConfig fields)
 - `n_density_neighbors::Int=2`: Number of nearest preclusters used for local density
-                             estimates (see `estimatedensities`)
+                             estimates, over at least 10 localization errors
+                             (see `estimatedensities`)
 - `max_sigma_dist::Float64=5.0`: Multiplier of localization errors that defines a
                             pre-clustering distance threshold (see `precluster`)
 - `max_frame_gap::Int=5`: Maximum frame gap between temporally adjacent localizations

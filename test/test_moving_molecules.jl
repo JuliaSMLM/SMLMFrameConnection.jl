@@ -50,7 +50,7 @@ using Statistics
         @test info.n_tracks > 1000          # for 40 molecules
         @test single(info) > 0.5
         @test info.calibration.calibration_applied
-        @test info.calibration.k_scale > 2
+        @test info.calibration.k_scale > 1.55
         @test occursin("molecules may be moving", info.calibration.warning)
     end
 
@@ -82,12 +82,12 @@ using Statistics
     end
 
     @testset "clusters with blinks much shorter than a frame" begin
-        # Most links join two neighbors of a cluster, and k comes out near 1.8 although the
+        # Many links join two neighbors of a cluster, and k comes out near 1.3 although the
         # reported precision is right.
         smld = blinking(1.0; on = 0.05, k_on = 2.0, photons = 6e5, pixels = 64)
         _, info = @test_logs min_level = Base.CoreLogging.Warn frameconnect(smld, config)
         @test single(info) > 0.5
-        @test 1.6 < info.calibration.k_scale < 2
+        @test 1.1 < info.calibration.k_scale < 1.4
         @test !occursin("moving", info.calibration.warning)
     end
 
@@ -96,8 +96,8 @@ using Statistics
         @test occursin("scales the reported uncertainties by 2.5, and 67% of the tracks",
                        f(2.5, [1, 1, 3]))
         @test f(2.5, [1, 1, 3, 3]) == ""    # half, not more
-        @test f(1.9, [1, 1, 3]) == ""
-        @test f(2.0, [1, 1, 3]) != ""
+        @test f(1.5, [1, 1, 3]) == ""
+        @test f(1.55, [1, 1, 3]) != ""
         @test f(2.9, [1, 3, 3]) == ""
         @test f(3.0, [1, 3, 3]) != ""
     end
