@@ -29,13 +29,11 @@ const _CAL_MIN_SLOPE_SIGNIF = 3.0
 const _CAL_MIN_PAIRS = 100
 # The signs of molecules that move (see _moving_warning): a scale k of _CAL_MOVING_K or more
 # from tracks of which more than half hold one localization, or of _CAL_MOVING_K_ALONE or
-# more from any tracks. On SMLMSim data with mostly one-localization tracks, diffusing
-# molecules gave k from 1.97 to 3.1, and immobile molecules at most 1.05 when their reported
-# precision was right and at most 1.66 when it was 1.6 times too small. With a max_sigma_dist
-# of 20 or 50 diffusing molecules can keep longer tracks. Their k was then 4 to 9, or near 1
-# with the movement in σ_motion instead, which gives no warning; immobile molecules gave at
-# most 2.63, with a reported precision 3 times too small.
-const _CAL_MOVING_K = 1.75
+# more from any tracks. The limits separate the cases simulated with SMLMSim: diffusing
+# molecules, and immobile ones whose reported precision is about right. Of these, clusters
+# with blinks much shorter than a frame come closest: links between neighbors gave k just
+# below 2. Other data can differ.
+const _CAL_MOVING_K = 2.0
 const _CAL_MOVING_K_ALONE = 3.0
 # Reported precisions whose range is at most this fraction of the largest are one value:
 # equal to within rounding.
@@ -158,8 +156,9 @@ function _moving_warning(k_scale, track_lengths)
            "by $k, and $(round(Int, 100 * single))% of the tracks hold one localization. " *
            "Frame connection is for molecules that stay in place. It splits the path of a " *
            "moving molecule into many tracks, and the calibration then measures the movement, " *
-           "not the precision. If the molecules do not move, their reported uncertainties are " *
-           "about $k times too small"
+           "not the precision. If the molecules stay in place, the sample may be shaking, " *
+           "neighboring molecules may be linked to each other, or the reported uncertainties " *
+           "may be too small"
 end
 
 # Iterate cut, truncation-corrected fit, and weights from (A, B) to a fixed
@@ -219,9 +218,9 @@ value (their range is at most 1e-12 of the largest), the fit cannot separate the
 (a narrow range of reported precisions, or a dominant motion term), or fewer than 100
 pairs remain in the applied fit after the cut.
 
-Logs a warning, and puts the same text in `warning`, when the applied fit gives k ≥ 1.75 and
-more than half of the tracks hold one localization, or k ≥ 3: the signs of molecules that
-move, which frame connection does not handle. The fit is applied all the same.
+Logs a warning, and puts the same text in `warning`, when the applied fit looks like molecules
+that move, which frame connection does not handle (the limits are in [`CalibrationResult`](@ref)).
+The fit is applied all the same.
 """
 function analyze_calibration(smld::BasicSMLD{T,E},
                              config::CalibrationConfig) where {T, E<:SMLMData.AbstractEmitter}

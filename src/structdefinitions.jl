@@ -70,7 +70,7 @@ down and `sigma_motion_nm` up: by about 1.5–2% and 1 nm at 1,000 pairs, 0.5% a
 - `calibration_applied::Bool`: Whether calibration was actually applied (false on fallback)
 - `warning::String`: Why calibration fell back (too few pairs, reported uncertainties
   that do not vary, or motion and CRLB scale not separable), or, on an applied calibration, that the fit did not converge
-  or that the molecules may be moving (`k_scale` of 1.75 or more while more than half of the tracks hold one
+  or that the molecules may be moving (`k_scale` of 2 or more while more than half of the tracks hold one
   localization, or of 3 or more; also logged). Empty if OK
 - `A_applied::Float64`: Intercept applied, in μm² (≥ 0): the free fit's, or a refit with a
   bound held (A ≥ 0; B ≥ 1 with `clamp_k_to_one`). 0 on fallback
