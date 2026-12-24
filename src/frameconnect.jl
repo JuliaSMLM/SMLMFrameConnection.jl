@@ -9,10 +9,18 @@ Connect repeated localizations of the same emitter in `smld`.
 # Description
 Repeated localizations of the same emitter present in `smld` are connected and
 combined into higher precision localizations of that emitter. This is done by
-1) forming pre-clusters of localizations, 2) estimating rate parameters from
-the pre-clusters, 3) solving a linear assignment problem for connecting
-localizations in each pre-cluster, and 4) combining the connected localizations
-using their MLE position estimate assuming Gaussian noise.
+1) forming pre-clusters of localizations, 2) solving a linear assignment problem for
+linking the localizations of each pre-cluster into blinks, and 3) combining the linked
+localizations using their MLE position estimate assuming Gaussian noise.
+
+A blink is the localizations of one emitter that follow each other within `max_frame_gap`
+frames. How likely the next one is after 1, 2, … frames, how far linked localizations
+scatter, and how many blinks start per area and frame are measured on the data, over a few
+passes, and decide the links (`info.gap_probabilities`, `info.uncertainty_scale`). The
+photophysics rates in `info` are fitted for information; the links do not use them.
+
+Warns when linked localizations scatter 1.3 times or more what their uncertainties allow:
+the uncertainties are too small, the sample shakes, or the molecules move.
 
 # Arguments
 - `smld::BasicSMLD`: 2D localizations to connect, in any order. Positions must be
@@ -30,8 +38,8 @@ using their MLE position estimate assuming Gaussian noise.
                              (see `estimatedensities`)
 - `max_sigma_dist::Float64=5.0`: Multiplier of localization errors that defines a
                             pre-clustering distance threshold (see `precluster`)
-- `max_frame_gap::Int=5`: Maximum frame gap between temporally adjacent localizations
-                        in a precluster (see `precluster`)
+- `max_frame_gap::Int=5`: Maximum number of frames from one localization of a blink to the
+                        next
 - `max_neighbors::Int=2`: Maximum number of nearest-neighbors inspected for precluster
                    membership (see `precluster`)
 - `track_length::Union{Tuple{Float64,Float64},Nothing}=nothing`: Inclusive `(min, max)`
@@ -95,6 +103,8 @@ function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T
             :lap,                 # algorithm
             0,                    # n_preclusters
             cal_result,           # calibration: nothing if disabled, else fallback
+            Float64[],            # gap_probabilities
+            1.0,                  # uncertainty_scale
         )
         return (smld, info)
     end
@@ -117,7 +127,6 @@ function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T
     smld_preclustered = precluster(smld_sorted, params)
     clusterdata = organizeclusters(smld_preclustered)
     n_preclusters = length(clusterdata)
-    _warn_large_preclusters(clusterdata, params)
 
     # Estimate rate parameters.
     params.k_on, params.k_off, params.k_bleach, params.p_miss =
@@ -130,11 +139,11 @@ function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T
     # Get nframes
     nframes = smld.n_frames > 0 ? smld.n_frames : maximum(e.frame for e in smld.emitters)
 
-    # Connect localizations in `smld` by solving the LAP.
-    # Extract track_id from preclustered emitters
-    connectID_precluster = [e.track_id for e in smld_preclustered.emitters]
-    connectID_sorted = connectlocalizations(connectID_precluster,
-        clusterdata, params, nframes)
+    # Link the localizations into blinks.
+    connectID_sorted, gap_probabilities, uncertainty_scale =
+        linklocalizations(smld_preclustered, params, nframes)
+    scale_warning = _scale_warning(uncertainty_scale)
+    isempty(scale_warning) || @warn "frameconnect: $scale_warning."
     connectID_final = Vector{Int}(undef, length(connectID_sorted))
     connectID_final[perm] = connectID_sorted
 
@@ -167,6 +176,7 @@ function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T
         if cal_result.calibration_applied
             smld_to_combine = apply_calibration(smld_connected_sorted, cal_result)
         end
+        cal_result = _with_warning(cal_result, scale_warning)
     end
 
     # Combine the connected localizations into higher precision localizations.
@@ -201,28 +211,25 @@ function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T
         elapsed_s,
         :lap,
         n_preclusters,
-        cal_result
+        cal_result,
+        gap_probabilities,
+        uncertainty_scale
     )
 
     return (smld_combined, info)
 end
 
-# The LAP on a precluster of N localizations is a 2N x 2N assignment problem, whose time
-# grows as N^3 (about a minute at N = 2000). Preclusters are the connected components of
-# the neighbor links, so very dense data (several active emitters per um^2 per frame) or
-# dense clusters can join into very large ones.
-const _LARGE_PRECLUSTER = 2000
+# From this scale on frameconnect warns. Still molecules whose uncertainties are right give 1.0
+# in simulations, also in crowded clusters; molecules that move at all give more than 1.7.
+const _SCALE_WARNING = 1.3
 
-function _warn_large_preclusters(clusterdata, params::ParamStruct)
-    isempty(clusterdata) && return nothing
-    sizes = size.(clusterdata, 1)
-    nmax = maximum(sizes)
-    if nmax > _LARGE_PRECLUSTER
-        @warn "frameconnect: $(count(>(_LARGE_PRECLUSTER), sizes)) precluster(s) hold more " *
-              "than $(_LARGE_PRECLUSTER) localizations (largest: $nmax). Linking time grows " *
-              "as the cube of a precluster's size; a smaller max_sigma_dist " *
-              "($(params.max_sigma_dist)) or max_frame_gap ($(params.max_frame_gap)) " *
-              "keeps preclusters smaller."
-    end
-    return nothing
+# The text of the warning, or "".
+function _scale_warning(scale)
+    scale >= _SCALE_WARNING || return ""
+    times = scale >= _SCALE_MAX ? "at least 3" : string(round(scale, digits = 1))
+    return "Linked localizations scatter $times times as far as their reported uncertainties " *
+           "allow. The uncertainties are too small, the sample shakes, or the molecules move. " *
+           "The links allow for it, but the uncertainties of the combined localizations do so " *
+           "only with a calibration. Frame connection is for molecules that stay in place: it " *
+           "splits the path of a moving molecule into tracks and averages each into one position"
 end

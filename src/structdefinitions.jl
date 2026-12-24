@@ -47,9 +47,6 @@ pushed away from it, as for any fit held to one. With no motion, σ_motion ≥ 0
 down and `sigma_motion_nm` up: by about 1.5–2% and 1 nm at 1,000 pairs, 0.5% and 0.5 nm at
 10,000 (`clamp_k_to_one = false`). With `clamp_k_to_one` and a true k of 1, k ≥ 1 biases
 `k_scale` up: by about 2–3% at 1,000 pairs with a 5–10 nm motion term, 0.6% at 10,000.
-Reported uncertainties that are too small also bias `k_scale` and `sigma_motion_nm` down,
-because the longest distances are then not linked and give no pairs: a true k of 1.5 comes out
-as 1.4 to 1.5, a true k of 2 as 1.6 to 2.0.
 
 # Fields
 - `sigma_motion_nm::Float64`: Applied per-localization motion std dev in nm (√(A_applied/2) × 1000)
@@ -72,9 +69,9 @@ as 1.4 to 1.5, a true k of 2 as 1.6 to 2.0.
 - `frame_shifts::Dict{Int, Vector{NTuple{2,Float64}}}`: Per-dataset (dx,dy) shifts for jitter plots
 - `calibration_applied::Bool`: Whether calibration was actually applied (false on fallback)
 - `warning::String`: Why calibration fell back (too few pairs, reported uncertainties
-  that do not vary, or motion and CRLB scale not separable), or, on an applied calibration, that the fit did not converge
-  or that the molecules may be moving (`k_scale` of 1.55 or more while more than half of the tracks hold one
-  localization, or of 3 or more; also logged). Empty if OK
+  that do not vary, or motion and CRLB scale not separable), or, on an applied calibration, that the fit did not converge;
+  and `frameconnect`'s own warning that linked localizations scatter more than their uncertainties
+  allow (`uncertainty_scale` of 1.3 or more, see [`FrameConnectInfo`](@ref)). Empty if OK
 - `A_applied::Float64`: Intercept applied, in μm² (≥ 0): the free fit's, or a refit with a
   bound held (A ≥ 0; B ≥ 1 with `clamp_k_to_one`). 0 on fallback
 - `B_applied::Float64`: Slope applied (k², > 0, ≥ 1 with the clamp). 1 on fallback
@@ -125,8 +122,8 @@ Configuration parameters for frame connection algorithm.
                              (see `estimatedensities`)
 - `max_sigma_dist::Float64=5.0`: Multiplier of localization errors that defines a
                             pre-clustering distance threshold (see `precluster`)
-- `max_frame_gap::Int=5`: Maximum frame gap between temporally adjacent localizations
-                        in a precluster (see `precluster`)
+- `max_frame_gap::Int=5`: Maximum number of frames from one localization of a blink to the
+                        next
 - `max_neighbors::Int=2`: Maximum number of nearest-neighbors inspected for precluster
                    membership (see `precluster`)
 - `track_length::Union{Tuple{Float64,Float64}, Nothing}=nothing`: Inclusive `(min, max)`

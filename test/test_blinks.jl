@@ -5,11 +5,9 @@ using Random
 using SMLMSim
 using Statistics
 
-# Whether localizations are linked as one blink or start a new one is decided by the cost of
-# a link against the cost of a birth. Until 0.3.6 the birth cost carried the area of the
-# localization error and the link cost did not, so the choice depended on the unit of length
-# and favored links; and an emitter that blinked several times was read as a density thousands
-# of times too high, which hid the first fault on such data.
+# Whether two localizations are the same blink is decided by what the data show of gaps, scatter
+# and new blinks. Until 0.3.6 fitted rates decided, with a factor of the localization error that
+# made the choice depend on the unit of length and merged neighbors.
 @testset "Same blink or new blink" begin
     # Emitters at random positions, one per site, blinking at 1 frame per unit of time: on for
     # `on` frames on average, back after `off` frames, `lit` of them on per μm² and frame. The
@@ -31,16 +29,20 @@ using Statistics
               for e in smld.emitters]
         return BasicSMLD(em, smld.camera, smld.n_frames, smld.n_datasets, Dict{String,Any}())
     end
+    # The same localizations with uncertainties reported `f` times too small.
+    toosmall(smld, f) = BasicSMLD([Emitter2DFit{Float64}(e.x, e.y, e.photons, e.bg, e.σ_x / f,
+        e.σ_y / f, e.σ_xy / f^2, 1.0, 1.0, e.frame, e.dataset, e.track_id, 0) for e in smld.emitters],
+        smld.camera, smld.n_frames, smld.n_datasets, Dict{String,Any}())
     tracks(info) = [e.track_id for e in info.connected.emitters]
     # Shares of blinks that were split over several tracks, and that share a track with
-    # another emitter. A blink is a run of consecutive frames of one emitter.
-    function split_and_merged(smld, info)
+    # another emitter. A blink is the localizations of one emitter at most `gap` frames apart.
+    function split_and_merged(smld, info; gap = 5)
         em = smld.emitters; track = tracks(info)
         order = sortperm(em; by = e -> (e.track_id, e.frame))
         blinks = Vector{Int}[]
         for (k, i) in enumerate(order)
             j = k == 1 ? 0 : order[k-1]
-            same = j != 0 && em[j].track_id == em[i].track_id && em[i].frame == em[j].frame + 1
+            same = j != 0 && em[j].track_id == em[i].track_id && em[i].frame <= em[j].frame + gap
             same ? push!(blinks[end], i) : push!(blinks, [i])
         end
         emitters = [Set{Int}() for _ in 1:info.n_tracks]
@@ -58,8 +60,7 @@ using Statistics
         [make_emitter(x[i], 0.0, frames[i]; σ_pos = σ[i]) for i in eachindex(x)]; n_frames)
 
     @testset "links do not depend on the unit of length" begin
-        # Five frames, where the fitted return rate is above 200 per frame: the products of
-        # the birth cost underflowed to zero, in one unit sooner than in the other.
+        # Five frames, too few for a fit of rates.
         short = blinking(lit = 4.0, on = 1.0, off = 1000.0, frames = 5, pixels = 60)
         # Nine localizations at one place, 10 errors from a pair: at exactly the distance
         # the density is counted over, which rounding puts inside in one unit only.
@@ -80,18 +81,39 @@ using Statistics
         @test 1 / 3 < density(1.0) / density(0.01) < 3
     end
 
-    @testset "few blinks are split or merged" begin
-        # Emitters that blink once, close to each other: 2.2% merged; 4.6% with the area in the
-        # birth cost.
-        _, info = frameconnect(dense)
-        split, merged = split_and_merged(dense, info)
-        @test split < 0.01
-        @test merged < 0.035
-        # Emitters that return about nine times: 0.8% split; 13% without the area in the birth
-        # cost and with the density out to the second neighbor.
+    # Limits: 1.5 to 4 times the shares found. Version 0.3.5 is beyond one of them in every case.
+    @testset "few blinks are split or merged: $name" for (name, smld, gap, maxsplit, maxmerged) in (
+            ("close emitters that blink once", dense, 5, 0.02, 0.035),
+            ("emitters that return", returning, 5, 0.02, 0.025),
+            ("dark for 6 frames on average",
+             blinking(lit = 0.1, on = 2.0, off = 6.0, frames = 600, pixels = 60), 5, 0.04, 0.01),
+            ("dark for 20 frames, linked up to 20",
+             blinking(lit = 0.3, on = 5.0, off = 20.0, frames = 500, pixels = 50), 20, 0.08, 0.07),
+            ("20 frames", blinking(lit = 1.0, on = 5.0, off = 1000.0, frames = 20, pixels = 100), 5, 0.02, 0.03),
+            ("uncertainties 2 times too small", toosmall(returning, 2), 5, 0.02, 0.025))
+        _, info = frameconnect(smld; max_frame_gap = gap)
+        split, merged = split_and_merged(smld, info; gap)
+        @test split < maxsplit
+        @test merged < maxmerged
+    end
+
+    @testset "what is measured on the links" begin
+        # One emitter per site, on for 10 frames on average: the next localization comes in the
+        # next frame with probability exp(-1/10), a little less for frames lit too briefly.
         _, info = frameconnect(returning)
-        split, merged = split_and_merged(returning, info)
-        @test split < 0.02
-        @test merged < 0.025
+        @test length(info.gap_probabilities) == 5
+        @test 0.8 < info.gap_probabilities[1] < 0.92
+        @test sum(info.gap_probabilities) < 1
+        @test info.uncertainty_scale < 1.05
+        _, info = @test_logs (:warn, r"scatter 2.0 times as far") match_mode = :any frameconnect(toosmall(returning, 2))
+        @test 1.9 < info.uncertainty_scale < 2.1
+        # No link is longer than max_frame_gap, also where other localizations bridge the gap.
+        gaps = Int[]
+        last_ = Dict{Int,Int}()
+        for (t, f) in sort([(e.track_id, e.frame) for e in info.connected.emitters])
+            haskey(last_, t) && push!(gaps, f - last_[t])
+            last_[t] = f
+        end
+        @test extrema(gaps) == (1, 5)
     end
 end
