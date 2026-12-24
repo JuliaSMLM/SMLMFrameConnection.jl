@@ -2,6 +2,25 @@ using SMLMData
 using Optim
 using Statistics
 
+# Starting simplex for a bounded Nelder-Mead fit. Fminbox restarts the simplex around the
+# best point in every round, and Optim's own simplex puts a corner at 1.5x + 0.025 along
+# each parameter. A corner outside the bounds has an infinite or undefined cost, and Optim
+# then ends the round before its first step and reports success, returning one of the
+# corners, in some cases the one outside the bounds, or their mean. Such a corner goes
+# halfway to the upper bound instead; every other corner is Optim's own.
+struct _BoxSimplexer <: Optim.Simplexer
+    upper::Vector{Float64}
+end
+
+function Optim.simplexer(s::_BoxSimplexer, x::AbstractVector)
+    simplex = [copy(x) for _ in 0:length(x)]
+    for j in eachindex(x)
+        corner = 1.5 * x[j] + 0.025
+        simplex[j+1][j] = corner < s.upper[j] ? corner : (x[j] + s.upper[j]) / 2
+    end
+    return simplex
+end
+
 """
     k_on, k_off, k_bleach, p_miss, nemitters =
         estimateparams(smld::BasicSMLD{T,E},
@@ -107,8 +126,13 @@ function estimateparams(smld::BasicSMLD{T,E},
     # Use NelderMead: derivative-free, fast convergence for 2-parameter problems
     # (Previous: GradientDescent was extremely slow due to linear convergence
     # and finite-difference gradient computation)
+    method = Fminbox(NelderMead(initial_simplex=_BoxSimplexer(upperbound)))
+    # The negative tolerances turn off the stop on an unchanged x. In its first round only,
+    # Optim 1 adds the barrier to the starting corners' costs without its weight, so a
+    # corner can come out as the best point; x then has not changed, and the fit ended there.
+    options = Optim.Options(iterations=500, outer_x_abstol=-1.0, outer_x_reltol=-1.0)
     optimresults = optimize(costfunction, lowerbound, upperbound, initialguess,
-        Fminbox(NelderMead()), Optim.Options(iterations=500))
+        method, options)
     xhat = optimresults.minimizer
     nemitters = xhat[1]
     k_on = xhat[2]

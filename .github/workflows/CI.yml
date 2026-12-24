@@ -39,6 +39,21 @@ jobs:
       - uses: codecov/codecov-action@v4
         with:
           file: lcov.info
+  # Project.toml allows Optim 1 and 2, and the jobs above install Optim 2.
+  optim1:
+    name: Julia 1 - Optim 1 - ${{ github.event_name }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1'
+      # allow_reresolve=false: fail rather than test with another version of Optim.
+      - run: |
+          julia --project=. -e '
+            using Pkg
+            Pkg.add(name="Optim", version="1")
+            Pkg.test(; allow_reresolve=false)'
   docs:
     name: Documentation
     runs-on: ubuntu-latest
