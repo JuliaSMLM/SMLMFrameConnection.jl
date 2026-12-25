@@ -30,7 +30,9 @@ Secondary output from `frameconnect()` containing track assignments and algorith
                      localizations is, from 1 to 3, one number for the whole input. Links are
                      decided with it, except those of an emitter that stays on alone at its
                      place (a bead, a very long blink): it has its own scale and counts as one
-                     link here. The uncertainties in the output change only with `calibration`
+                     link here. It is the scatter of the typical localization: a few bright
+                     molecules on a shaking sample, or one of several datasets, can have
+                     another. The uncertainties in the output change only with `calibration`
 
 # Rate Parameter Interpretation
 

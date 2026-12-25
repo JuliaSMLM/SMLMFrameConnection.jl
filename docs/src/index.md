@@ -105,9 +105,12 @@ The links are decided by what the data show: how often a localization is followe
 linked localizations scatter compared with their `σ_x` and `σ_y`; and how many blinks start
 per area and frame. These are measured on the links and the links made again, a few times.
 The links therefore allow for uncertainties that are reported too small, up to 3 times, or a
-sample that shakes from frame to frame; `info.uncertainty_scale` says by how much. An emitter
-that stays on alone at its place, such as a bead, has its own scale and does not change that of
-the others. The
+sample that shakes from frame to frame; `info.uncertainty_scale` says by how much. It is one
+number, the scatter of the typical localization. An emitter that stays on alone at its place,
+such as a bead, has its own, and counts as one link in that of the others. Where the sample
+shakes and few of the molecules are much brighter than the rest, add the shaking to all `σ_x`
+and `σ_y` first (`sqrt(σ^2 + shaking^2)`), or the bright ones are split. Connect datasets whose
+uncertainties are wrong by different factors in separate calls. The
 uncertainties of the combined localizations are corrected only with `calibration`.
 
 ## API Reference

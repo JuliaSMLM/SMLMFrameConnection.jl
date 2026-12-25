@@ -170,6 +170,19 @@ include("simulated_blinks.jl")
         @test split_and_merged(smld, info)[1] < 0.01
     end
 
+    @testset "only emitters that stay on" begin
+        # Their links are right with their own scale, and the user is told what it is. Counted as
+        # one link each against 20 at a scale of 1, three beads gave 1.2 and no warning.
+        Random.seed!(1)
+        beads(f) = BasicSMLD([Emitter2DFit{Float64}(k + 0.002 * randn(), 2 + 0.002 * randn(), 2e4,
+            10.0, 0.002 / f, 0.002 / f, 0.0, 150.0, 3.0, t, 1, k, 0) for k in 1:3 for t in 1:500],
+            IdealCamera(1:50, 1:50, 0.1), 500, 1, Dict{String,Any}())
+        _, info = @test_logs (:warn, r"scatter (1.9|2.0|2.1) times as far") match_mode = :any frameconnect(beads(2))
+        @test info.n_tracks == 3
+        _, info = @test_logs frameconnect(beads(1))      # no warning
+        @test info.uncertainty_scale < 1.15
+    end
+
     @testset "a failed fit does not join two places" begin
         # Its uncertainty of 1 μm fits to both places, which are 800 nm apart.
         em = [Emitter2DFit{Float64}(5.0 + x, 5.0, 1000.0, 10.0, σ, σ, 0.0, 30.0, 3.0, f, 1, 1, f)

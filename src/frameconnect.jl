@@ -222,7 +222,8 @@ function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T
 end
 
 # From this scale on frameconnect warns. Still emitters whose uncertainties are right gave at
-# most 1.2 in simulations with 100 links or more, also in crowded clusters.
+# most 1.2 in simulations with 100 links or more. Clusters so crowded that a fit finds one
+# localization for several molecules lit at once reach it: their links lead to neighbors.
 const _SCALE_WARNING = 1.3
 
 # The text of the warning, or "".

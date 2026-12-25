@@ -46,7 +46,8 @@ where they would join two such places (`_cut_bridges!`).
 # shares of split and merged blinks were within 0.4 points of those after 10.
 const _LINK_PASSES = 10
 # The scale of the uncertainties counts as 1 from this many more links than there are, so that
-# a few links do not decide it.
+# a few links do not decide it. An emitter that stays on alone brings at least `_LONE_MIN` links
+# of its own, so where such emitters are most of what there is, the weight is less by their share.
 const _SCALE_PRIOR_LINKS = 20
 # Links to the next frame from which the scale is measured on these alone.
 const _SCALE_MIN_NEAR = 20
@@ -261,7 +262,8 @@ function _uncertainty_scale(d::_LinkInput, pairs::_Pairs, link, lonechi2)
     n = length(chi2)
     n == 0 && return 1.0
     ratio = Statistics.median!(chi2) / (2 * log(2))
-    return clamp(sqrt((n * ratio + _SCALE_PRIOR_LINKS) / (n + _SCALE_PRIOR_LINKS)), 1.0, _SCALE_MAX)
+    prior = _SCALE_PRIOR_LINKS * length(links) / n
+    return clamp(sqrt((n * ratio + prior) / (n + prior)), 1.0, _SCALE_MAX)
 end
 
 # Logarithm of the blinks that start per area and frame at the place and time of each
