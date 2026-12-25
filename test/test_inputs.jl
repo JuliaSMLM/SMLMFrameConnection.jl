@@ -192,7 +192,6 @@ using Random
                                     f, 1, 0, f) for f in vcat(1:3, 20:25)]
         _, info = frameconnect(make_test_smld(em; n_frames = 25))
         @test info.n_tracks == 2
-        @test all(<(100.0), info.initial_density)
         # Two precluster centers equal in exact arithmetic (a symmetric set around x = 10,
         # and three at 10) but a rounding error apart: the density estimate counted the
         # 2e-15 μm separation (density 1e29 per μm²) and returned 543 tracks. The first group
@@ -203,7 +202,6 @@ using Random
                                     f, 1, 0, f) for (x, f) in zip(xs, fs)]
         _, info = frameconnect(make_test_smld(em; n_frames = 562))
         @test info.n_tracks == 4
-        @test all(<(100.0), info.initial_density)
         # Identical covariances at coordinates near the Float64 limit: the mean is finite.
         r = SMLMFrameConnection._precision_mean([0.0, 1e308, 1e308], fill(5.0, 3),
                                                 fill(1e4, 3), fill(1e4, 3), zeros(3), 1:3)
@@ -227,14 +225,12 @@ using Random
                               n_frames = 2)
         combined, info = frameconnect(smld)
         @test info.n_combined == 1
-        @test all(isfinite, info.initial_density)
 
         # Two same-frame localizations at one y (zero height): never connectable.
         smld = make_test_smld([make_emitter(5.0, 5.0, 1), make_emitter(5.05, 5.0, 1)];
                               n_frames = 1)
         combined, info = frameconnect(smld)
         @test info.n_combined == 2
-        @test all(isfinite, info.initial_density)
     end
 
     @testset "links between localizations that compete" begin
@@ -253,7 +249,7 @@ using Random
         em = [Emitter2DFit{T}(5.0, 5.0, 1000.0, 10.0, 0.01, 0.01, 0.0, 30.0, 3.0, f, 1, 1, f) for f in 1:3]
         smld = BasicSMLD(em, IdealCamera(1:128, 1:128, 0.1), 3, 1, Dict{String,Any}())
         track, gaps, scale = @inferred SMLMFrameConnection.linklocalizations(
-            smld, SMLMFrameConnection.ParamStruct(), 3)
+            smld, FrameConnectConfig(), 3)
         @test track isa Vector{Int} && gaps isa Vector{Float64} && scale isa Float64
     end
 
@@ -271,18 +267,5 @@ using Random
         _, info = frameconnect(make_test_smld(em; n_frames = 100))
         track = [e.track_id for e in info.connected.emitters]
         @test track[1] != track[3]
-    end
-
-    @testset "integer columns of the cluster data stay exact above 2^24" begin
-        # Track IDs (column 8) are stored in the cluster matrices; Float32 rounds integers
-        # above 2^24 = 16777216 to even neighbors.
-        big = 2^24 + 1
-        em = [make_emitter(5.0, 5.0, 1; track_id = big),
-              make_emitter(9.0, 9.0, 1; track_id = big + 2)]
-        smld = make_test_smld(em; n_frames = 1)
-        clusters = SMLMFrameConnection.organizeclusters(smld)
-        T = eltype(first(clusters))
-        @test T(big) == big
-        @test sort([Int(c[1, 8]) for c in clusters]) == [big, big + 2]
     end
 end

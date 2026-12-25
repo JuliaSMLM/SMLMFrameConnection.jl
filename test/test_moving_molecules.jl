@@ -5,7 +5,7 @@ using Random
 using SMLMSim
 using Statistics
 
-# Frame connection is for molecules that stay in place. Before 0.3.6 molecules that move
+# Frame connection is for molecules that stay in place. Before 0.4.0 molecules that move
 # came out as thousands of one-frame tracks, without a warning. Linked localizations of such
 # molecules scatter farther than their uncertainties allow.
 @testset "Warning for molecules that move" begin

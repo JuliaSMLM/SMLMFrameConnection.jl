@@ -60,6 +60,10 @@ const _FIRST_PASS_CHI2 = 9.0
 const _PAIR_MAX_CHI2 = 70 * _SCALE_MAX^2
 # Blinks nearer than this many localization errors count as the same emitter lit again.
 const _SAME_PLACE = 2.0
+# Blinks are counted over at least this many localization errors around each one: the distance
+# over which the default settings search for a link (`max_sigma_dist = 5` times the errors of
+# both localizations).
+const _DENSITY_MIN_RADIUS = 10.0
 # A place with this many localizations, in at least half of the frames from its first to its
 # last, holds one emitter that stays on, such as a bead some of whose fits were dropped: its
 # scatter is measured by itself. Two localizations in one frame may be at most this share of
@@ -141,7 +145,7 @@ function _Pairs(d::_LinkInput, groups::Vector{Vector{Int}}, maxgap::Int)
 end
 
 """
-    track, gaps, scale = linklocalizations(smld::BasicSMLD, params::ParamStruct, nframes::Int)
+    track, gaps, scale = linklocalizations(smld::BasicSMLD, config::FrameConnectConfig, nframes::Int)
 
 Link the localizations of the pre-clustered `smld` into blinks (see the text at the head of
 this file).
@@ -155,10 +159,10 @@ this file).
 
 `gaps` and `scale` are measured on the links returned.
 """
-function linklocalizations(smld::BasicSMLD, params::ParamStruct, nframes::Int)
+function linklocalizations(smld::BasicSMLD, config::FrameConnectConfig, nframes::Int)
     d = _LinkInput(smld, nframes)
     precluster = Int[e.track_id for e in smld.emitters]
-    maxgap = clamp(params.max_frame_gap, 0, max(nframes - 1, 0))
+    maxgap = clamp(config.max_frame_gap, 0, max(nframes - 1, 0))
     groups = _by_value(precluster)
     foreach(group -> sort!(group; by = i -> d.frame[i]), groups)
     lonechi2 = _scale_lone_places!(d, groups)
@@ -167,7 +171,7 @@ function linklocalizations(smld::BasicSMLD, params::ParamStruct, nframes::Int)
     link = _first_links(pairs, length(d.x))
     gaps, logend = _gap_probabilities(d, pairs, link, maxgap)
     scale = _uncertainty_scale(d, pairs, link, lonechi2)
-    lograte = _log_blink_rate(d, precluster, scale, params.n_density_neighbors)
+    lograte = _log_blink_rate(d, precluster, scale, config.n_density_neighbors)
     for pass in 1:_LINK_PASSES
         newlink = _best_links(d, pairs, gaps, logend, scale, lograte)
         changed = count(newlink .!= link)
@@ -176,7 +180,7 @@ function linklocalizations(smld::BasicSMLD, params::ParamStruct, nframes::Int)
         pass > 1 && changed <= length(link) ÷ 10_000 && break
         newgaps, newlogend = _gap_probabilities(d, pairs, link, maxgap)
         newscale = _uncertainty_scale(d, pairs, link, lonechi2)
-        newlograte = _log_blink_rate(d, _tracks(pairs, link), newscale, params.n_density_neighbors)
+        newlograte = _log_blink_rate(d, _tracks(pairs, link), newscale, config.n_density_neighbors)
         if pass > 3     # half steps, for links that go back and forth
             newgaps = (newgaps .+ gaps) ./ 2
             newlogend = log.((exp.(newlogend) .+ exp.(logend)) ./ 2)

@@ -51,7 +51,7 @@ function main()
     params = StaticSMLMConfig(
         density = 20.0,       # Emitters per μm² (realistic dSTORM)
         σ_psf = 0.13,         # PSF width (μm) → precision = σ_psf/√photons
-        minphotons = 100,     # Detection threshold
+        minphotons = 50,      # Detection threshold (a full frame has 100)
         nframes = 1000,       # Number of acquisition frames
         framerate = 50.0,     # Acquisition rate (Hz)
         ndatasets = 1
@@ -151,18 +151,14 @@ function main()
 
     # True per-frame rates (convert from Hz to per-frame at framerate)
     dt = 1.0 / params.framerate
-    true_k_off_pf = 1 - exp(-3.0 * dt)    # k_off=3 Hz
-    true_k_on_pf = 1 - exp(-0.03 * dt)    # k_on=0.03 Hz
+    true_k_off_pf = 3.0 * dt              # k_off=3 Hz
 
     println("  Parameter    True (Hz)    Estimated (/frame)    True (/frame)")
     println("  " * "-" ^ 60)
-    @printf("  k_on         %.2f         %.4f                %.6f\n",
-            0.03, info.k_on, true_k_on_pf)
-    @printf("  k_off        %.2f         %.4f                %.4f\n",
-            3.0, info.k_off, true_k_off_pf)
-    @printf("  k_bleach     N/A          %.5f                N/A (2-state model)\n",
-            info.k_bleach)
-    @printf("  p_miss       -            %.4f                -\n", info.p_miss)
+    @printf("  k_off        %.2f         %.4f ± %.4f       %.4f\n",
+            3.0, info.k_off, info.k_off_sigma, true_k_off_pf)
+    @printf("  p_miss       -            %.4f ± %.4f       0 (none taken out)\n",
+            info.p_miss, info.p_miss_sigma)
 
     # =========================================================================
     # 7. Precision improvement

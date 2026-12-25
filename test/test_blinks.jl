@@ -3,7 +3,7 @@ include("test_helpers.jl")
 include("simulated_blinks.jl")
 
 # Whether two localizations are the same blink is decided by what the data show of gaps, scatter
-# and new blinks. Until 0.3.6 fitted rates decided, with a factor of the localization error that
+# and new blinks. Until 0.4.0 fitted rates decided, with a factor of the localization error that
 # made the choice depend on the unit of length and merged neighbors.
 @testset "Same blink or new blink" begin
     dense = blinking(lit = 3.0, on = 5.0, off = 1000.0, frames = 500, pixels = 50)
@@ -23,16 +23,7 @@ include("simulated_blinks.jl")
             _, micrometers = frameconnect(inunit(smld, 1.0))
             _, nanometers = frameconnect(inunit(smld, 1000.0))
             @test tracks(micrometers) == tracks(nanometers)
-            @test nanometers.initial_density ≈ micrometers.initial_density ./ 1000^2
         end
-    end
-
-    @testset "one failed fit does not decide the density of its group" begin
-        # Three localizations in a row, the last of them with a reported error of 10 nm or
-        # 1 μm; a mean of the errors put the density a factor of 1,000 apart.
-        density(σ) = frameconnect(row([10, 11, 12, 30, 60], [0.0, 0.055, 0.055, 0.025, 0.025];
-            σ = [0.01, 0.01, σ, 0.01, 0.01], n_frames = 100))[2].initial_density[1]
-        @test 1 / 3 < density(1.0) / density(0.01) < 3
     end
 
     # Limits: 1.5 to 4 times the shares found. Version 0.3.5 is beyond one of them in every case.

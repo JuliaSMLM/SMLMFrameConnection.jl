@@ -4,7 +4,6 @@ using SMLMData
 import SMLMData: AbstractSMLMConfig, AbstractSMLMInfo
 using Hungarian
 using NearestNeighbors
-using Optim
 using StatsBase
 using Statistics
 
@@ -16,11 +15,8 @@ include("structdefinitions.jl")
 include("connectinfo.jl")
 include("precluster.jl")
 include("defineidealFC.jl")
-include("organizeclusters.jl")
-include("computeclusterinfo.jl")
-include("estimateparams.jl")
-include("estimatedensities.jl")
 include("linking.jl")
+include("blinkrates.jl")
 include("compress_connectID.jl")
 include("combinelocalizations.jl")
 include("calibration.jl")

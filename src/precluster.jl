@@ -4,16 +4,16 @@ using NearestNeighbors
 
 """
     smld_preclustered = precluster(smld::BasicSMLD{T,E},
-        params::ParamStruct = ParamStruct()) where {T, E<:SMLMData.AbstractEmitter}
+        config::FrameConnectConfig = FrameConnectConfig()) where {T, E<:SMLMData.AbstractEmitter}
 
-Cluster localizations in `smld` based on distance and time thresholds in `params`.
+Cluster localizations in `smld` based on distance and time thresholds in `config`.
 
 # Description
 Localizations in the input structure `smld` are clustered together based on
 their spatiotemporal separations. Each localization is linked to those of its
-`params.max_neighbors` nearest neighbors, among the localizations of the same
-dataset in its own frame and the `params.max_frame_gap` frames before it, that lie
-within `params.max_sigma_dist * (s_i + s_j)`, where `s` is a localization's mean of
+`config.max_neighbors` nearest neighbors, among the localizations of the same
+dataset in its own frame and the `config.max_frame_gap` frames before it, that lie
+within `config.max_sigma_dist * (s_i + s_j)`, where `s` is a localization's mean of
 σ_x and σ_y. Preclusters are the connected components of these links: their
 localizations share the same unique integer value for their track_id field. The
 result does not depend on the order of the input.
@@ -25,7 +25,7 @@ from its ideal cluster due to a previously included "incorrect" localization
 into that cluster.
 """
 function precluster(smld::BasicSMLD{T,E},
-                    params::ParamStruct = ParamStruct()) where {T, E<:SMLMData.AbstractEmitter}
+                    config::FrameConnectConfig = FrameConnectConfig()) where {T, E<:SMLMData.AbstractEmitter}
     # Extract arrays from emitters
     emitters = smld.emitters
     n_emitters = length(emitters)
@@ -52,10 +52,10 @@ function precluster(smld::BasicSMLD{T,E},
         mean_se[k] = (e.σ_x + e.σ_y) / 2
     end
 
-    # Isolate some parameters from params.
-    max_frame_gap = params.max_frame_gap
-    max_sigma_dist = params.max_sigma_dist
-    max_neighbors = params.max_neighbors
+    # Isolate the settings used here.
+    max_frame_gap = config.max_frame_gap
+    max_sigma_dist = config.max_sigma_dist
+    max_neighbors = config.max_neighbors
 
     # Link each localization to those of its `max_neighbors` nearest neighbors, among
     # the localizations of its own frame and the `max_frame_gap` frames before it, that

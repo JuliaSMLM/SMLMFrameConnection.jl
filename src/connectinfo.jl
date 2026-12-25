@@ -14,11 +14,10 @@ Secondary output from `frameconnect()` containing track assignments and algorith
                      range. When `track_length === nothing` (default) this is `0`. Note
                      `n_tracks - n_combined == n_filtered` while the length filter
                      is the only cause of dropped tracks.
-- `k_on::Float64`: Estimated on rate (1/frame)
-- `k_off::Float64`: Estimated off rate (1/frame)
-- `k_bleach::Float64`: Estimated bleach rate (1/frame)
-- `p_miss::Float64`: Probability of missed detection
-- `initial_density::Vector{Float64}`: Initial density estimate per cluster (emitters/μm²)
+- `k_off::Float64`, `k_off_sigma::Float64`: Rate at which a blink ends (1/frame), measured on
+                     the tracks, and its standard error
+- `p_miss::Float64`, `p_miss_sigma::Float64`: Share of the localizations of a blink that are
+                     missed, measured on the tracks, and its standard error
 - `elapsed_s::Float64`: Wall time in seconds
 - `algorithm::Symbol`: Algorithm used (`:lap`)
 - `n_preclusters::Int`: Number of preclusters formed
@@ -34,14 +33,26 @@ Secondary output from `frameconnect()` containing track assignments and algorith
                      molecules on a shaking sample, or one of several datasets, can have
                      another. The uncertainties in the output change only with `calibration`
 
-# Rate Parameter Interpretation
+# What the rates mean
 
-The rate parameters describe the photophysics of blinking fluorophores:
-- `k_on`: Rate at which dark emitters convert to visible state
-- `k_off`: Rate at which visible emitters convert to reversible dark state
-- `k_bleach`: Rate at which visible emitters are irreversibly photobleached
-- Duty cycle = k_on / (k_on + k_off)
-- For typical dSTORM: k_on << k_off (low duty cycle, mostly dark with brief blinks)
+- `k_off`: Rate at which a blink ends, because the emitter goes dark or bleaches: one blink does
+  not tell the two apart
+- `p_miss`: Share of the localizations of a lit emitter that are missed. Where some emitters are
+  dimmer than others it is a mean that leans to the bright ones, which are missed less. A frame
+  in which the emitter was lit too briefly to be localized does not count
+
+Both come from how often a localization has another one in its track one and two frames later. They
+do not depend on `max_frame_gap` from 2 on, are `NaN` below 2 and where the tracks hold no answer,
+and take misses as independent from frame to frame. An emitter that is dark for a single frame
+counts as lit and missed, so `k_off` comes out low where dark times are short: by 2 to 7% in
+simulations of blinks of 2 to 5 frames with dark times of 50 frames, by 13 to 17% with 20 frames.
+In clusters where the blinks of neighbors are linked to each other it is low too. All localizations
+count the same, so a bead weighs as much as the many blinks that fill the same number of frames:
+remove beads first.
+
+How often dark emitters return, how many bleach, and how many emitters there are is not reported.
+Single blinks do not say it without assumptions about the emitters, such as that each one blinks
+once, or how many are lit at the start.
 
 # Example
 ```julia
@@ -62,11 +73,10 @@ struct FrameConnectInfo{T} <: AbstractSMLMInfo
     n_tracks::Int
     n_combined::Int
     n_filtered::Int
-    k_on::Float64
     k_off::Float64
-    k_bleach::Float64
+    k_off_sigma::Float64
     p_miss::Float64
-    initial_density::Vector{Float64}
+    p_miss_sigma::Float64
     elapsed_s::Float64
     algorithm::Symbol
     n_preclusters::Int
@@ -74,13 +84,3 @@ struct FrameConnectInfo{T} <: AbstractSMLMInfo
     gap_probabilities::Vector{Float64}
     uncertainty_scale::Float64
 end
-
-# The fields before 0.3.6.
-FrameConnectInfo(connected::BasicSMLD{T}, args::Vararg{Any,13}) where {T} =
-    FrameConnectInfo{T}(connected, args...)
-FrameConnectInfo{T}(connected, n_input, n_tracks, n_combined, n_filtered, k_on, k_off, k_bleach,
-                    p_miss, initial_density, elapsed_s, algorithm, n_preclusters,
-                    calibration) where {T} =
-    FrameConnectInfo{T}(connected, n_input, n_tracks, n_combined, n_filtered, k_on, k_off,
-                        k_bleach, p_miss, initial_density, elapsed_s, algorithm, n_preclusters,
-                        calibration, Float64[], 1.0)

@@ -35,7 +35,7 @@ For simulated data where `track_id` indicates ground-truth emitter ID (0, unlink
 ### FrameConnectConfig
 ```julia
 @kwdef struct FrameConnectConfig <: AbstractSMLMConfig
-    n_density_neighbors::Int = 2   # Neighbors, at least, for the local density of blinks
+    n_density_neighbors::Int = 2   # Neighbors, at least, from which the local density of blinks is estimated
     max_sigma_dist::Float64 = 5.0    # Sigma multiplier for preclustering distance threshold
     max_frame_gap::Int = 5        # Maximum frame gap for temporal adjacency
     max_neighbors::Int = 2             # Maximum nearest-neighbors for precluster membership
@@ -63,11 +63,10 @@ struct FrameConnectInfo{T} <: AbstractSMLMInfo
     n_tracks::Int                 # Number of tracks formed (pre length-filter)
     n_combined::Int               # Number of output localizations (post length-filter)
     n_filtered::Int               # Tracks dropped outside track_length range (0 if disabled)
-    k_on::Float64                 # Rate: dark → visible (1/frame)
-    k_off::Float64                # Rate: visible → dark (1/frame)
-    k_bleach::Float64             # Rate: photobleaching (1/frame)
-    p_miss::Float64               # Probability of missed detection
-    initial_density::Vector{Float64}  # Emitter density per cluster (emitters/μm²)
+    k_off::Float64                # Rate at which a blink ends (1/frame)
+    k_off_sigma::Float64          # Its standard error
+    p_miss::Float64               # Share of a blink's localizations that are missed
+    p_miss_sigma::Float64         # Its standard error
     elapsed_s::Float64            # Wall time in seconds
     algorithm::Symbol             # Algorithm used (:lap)
     n_preclusters::Int            # Number of preclusters formed
@@ -82,27 +81,6 @@ end
 (combined, info) = frameconnect(smld)
 track_ids = [e.track_id for e in info.connected.emitters]
 ```
-
-### ParamStruct
-```julia
-mutable struct ParamStruct
-    initial_density::Vector{Float64}  # Emitter density per cluster (emitters/μm²)
-    n_density_neighbors::Int            # Clusters for density estimation
-    k_on::Float64                    # Rate: dark → visible (1/frame)
-    k_off::Float64                   # Rate: visible → dark (1/frame)
-    k_bleach::Float64                # Rate: photobleaching (1/frame)
-    p_miss::Float64                  # Probability of missing localization when on
-    max_sigma_dist::Float64               # Preclustering threshold multiplier
-    max_frame_gap::Int                 # Max frames to the next localization of a blink
-    max_neighbors::Int                      # Max nearest-neighbors for preclustering
-end
-```
-
-**Photophysics terms:**
-- `k_on`: Transition rate from dark (non-fluorescent) to visible state
-- `k_off`: Transition rate from visible to dark state
-- `k_bleach`: Irreversible photobleaching rate
-- `p_miss`: Probability localization algorithm fails to detect an "on" fluorophore
 
 ## Input Requirements
 
@@ -159,7 +137,6 @@ Output `combined` contains emitters with:
 - SMLMData.jl (v0.7): BasicSMLD, Emitter types, AbstractSMLMConfig, AbstractSMLMInfo
 - Hungarian.jl: Linear assignment problem solver
 - NearestNeighbors.jl: Spatial clustering
-- Optim.jl: Parameter estimation
 
 ## Algorithm Reference
 

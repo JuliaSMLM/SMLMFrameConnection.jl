@@ -71,9 +71,8 @@ track of one localization.
 ## Algorithm Overview
 
 1. **Preclustering**: Groups spatially and temporally adjacent localizations into candidate clusters
-2. **Rate Estimation**: Estimates fluorophore blinking kinetics (`k_on`, `k_off`, `k_bleach`) and emitter density from the data, for `info`
-3. **Linking**: Solves a linear assignment problem (LAP) for the best set of links, from the distances and frame gaps measured on the links themselves, in a few passes
-4. **Combination**: Combines connected localizations using MLE weighted mean for improved precision
+2. **Linking**: Solves a linear assignment problem (LAP) for the best set of links, from the distances and frame gaps measured on the links themselves, in a few passes. The rate at which blinks end and the share of missed localizations (`info.k_off`, `info.p_miss`) are counted on the finished tracks
+3. **Combination**: Combines connected localizations using MLE weighted mean for improved precision
 
 ## Outputs
 

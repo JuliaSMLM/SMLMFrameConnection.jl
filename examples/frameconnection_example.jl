@@ -111,13 +111,6 @@ println("\nComputing ideal frame connection (ground truth)...")
 smld_ideal_connected, smld_ideal_combined = defineidealFC(smld_truth; max_frame_gap = 5)
 println("  Ideal combined: $(length(smld_ideal_combined.emitters))")
 
-# Print estimated parameters
-println("\nEstimated photophysics parameters:")
-println("  k_on (dark→visible rate): $(round(info.k_on, digits=4)) /frame")
-println("  k_off (visible→dark rate): $(round(info.k_off, digits=4)) /frame")
-println("  k_bleach (bleaching rate): $(round(info.k_bleach, digits=4)) /frame")
-println("  p_miss (miss probability): $(round(info.p_miss, digits=4))")
-
 # Compute precision improvement
 input_σ = mean([e.σ_x for e in smld_input.emitters])
 combined_σ = mean([e.σ_x for e in combined.emitters])

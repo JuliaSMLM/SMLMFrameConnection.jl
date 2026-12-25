@@ -69,11 +69,8 @@ config = FrameConnectConfig(max_frame_gap=10, max_sigma_dist=3.0)
 | `info.n_input` | Number of input localizations |
 | `info.n_tracks` | Number of tracks formed |
 | `info.n_combined` | Number of output localizations |
-| `info.k_on` | Estimated on rate (1/frame) |
-| `info.k_off` | Estimated off rate (1/frame) |
-| `info.k_bleach` | Estimated bleach rate (1/frame) |
-| `info.p_miss` | Probability of missed detection |
-| `info.initial_density` | Density estimate per cluster (emitters/μm²), an average over at least 10 localization errors around it |
+| `info.k_off`, `info.k_off_sigma` | Rate at which a blink ends, dark or bleached (1/frame), measured on the tracks, and its standard error; remove beads first |
+| `info.p_miss`, `info.p_miss_sigma` | Share of the localizations of a blink that are missed, measured on the tracks, and its standard error |
 | `info.gap_probabilities` | Share of the localizations whose blink goes on 1, 2, … `max_frame_gap` frames later, counted on the tracks |
 | `info.uncertainty_scale` | How many times farther than their reported uncertainties allow linked localizations scatter (at least 1) |
 | `info.elapsed_s` | Wall time (seconds) |
@@ -90,9 +87,8 @@ Connected localizations are combined using maximum likelihood estimation (MLE) w
 ## Algorithm Pipeline
 
 1. **Precluster**: Spatiotemporal clustering using KDTree nearest-neighbor search within `max_sigma_dist * σ` distance and `max_frame_gap` frames
-2. **Estimate rates**: Fit photophysics rates (k_on, k_off, k_bleach, p_miss) from precluster statistics using Optim.jl NelderMead, for `info`; the links do not use them
-3. **Link**: Weigh each possible link (distance and frame gap) against the start of a new blink, choose the best set as a linear assignment problem with Hungarian.jl, measure gaps, scatter and blink density on the links, and repeat
-4. **Combine**: MLE weighted mean using full 2×2 covariance (precision-weighted)
+2. **Link**: Weigh each possible link (distance and frame gap) against the start of a new blink, choose the best set as a linear assignment problem with Hungarian.jl, measure gaps, scatter and blink density on the links, and repeat. `info.k_off` and `info.p_miss` are counted on the finished tracks
+3. **Combine**: MLE weighted mean using full 2×2 covariance (precision-weighted)
 
 ## Example
 

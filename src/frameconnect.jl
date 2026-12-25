@@ -17,7 +17,8 @@ A blink is the localizations of one emitter that follow each other within `max_f
 frames. How likely the next one is after 1, 2, … frames, how far linked localizations
 scatter, and how many blinks start per area and frame are measured on the data, over a few
 passes, and decide the links (`info.gap_probabilities`, `info.uncertainty_scale`). The
-photophysics rates in `info` are fitted for information; the links do not use them.
+rate at which blinks end and the share of missed localizations are counted on the finished
+tracks (`info.k_off`, `info.p_miss`).
 
 Warns when linked localizations scatter 1.3 times or more what their uncertainties allow:
 the uncertainties are too small, the sample shakes, the molecules move, or neighboring
@@ -89,7 +90,7 @@ function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T
 
     # Degrade gracefully on empty input: there is nothing to connect, so return
     # the (empty) input unchanged with a zeroed info. This short-circuits before
-    # the downstream pipeline (precluster, estimateparams, ...), which otherwise
+    # the downstream pipeline (precluster, linking, ...), which otherwise
     # reduces over empty collections and throws (e.g. `counts` on an empty frame
     # vector, or `zero(Type{Any})` for an untyped empty emitter vector).
     if isempty(smld.emitters)
@@ -103,8 +104,7 @@ function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T
         info = FrameConnectInfo{T}(
             smld,                 # connected: input passthrough (no tracks to assign)
             0, 0, 0, 0,           # n_input, n_tracks, n_combined, n_filtered
-            0.0, 0.0, 0.0, 0.0,   # k_on, k_off, k_bleach, p_miss
-            Float64[],            # initial_density
+            NaN, NaN, NaN, NaN,   # k_off, p_miss and their errors
             time() - t_start,     # elapsed_s
             :lap,                 # algorithm
             0,                    # n_preclusters
@@ -122,32 +122,18 @@ function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T
     smld_sorted = BasicSMLD(smld.emitters[perm], smld.camera, smld.n_frames,
                             smld.n_datasets, smld.metadata)
 
-    # Prepare a ParamStruct to keep track of parameters used.
-    params = ParamStruct()
-    params.n_density_neighbors = config.n_density_neighbors
-    params.max_sigma_dist = config.max_sigma_dist
-    params.max_frame_gap = config.max_frame_gap
-    params.max_neighbors = config.max_neighbors
-
     # Generate pre-clusters of localizations in `smld`.
-    smld_preclustered = precluster(smld_sorted, params)
-    clusterdata = organizeclusters(smld_preclustered)
-    n_preclusters = length(clusterdata)
-
-    # Estimate rate parameters.
-    params.k_on, params.k_off, params.k_bleach, params.p_miss =
-        estimateparams(smld_preclustered, clusterdata)
-
-    # Estimate the underlying density of emitters.
-    params.initial_density =
-        estimatedensities(smld_preclustered, clusterdata, params)
+    smld_preclustered = precluster(smld_sorted, config)
+    n_preclusters = length(unique(e.track_id for e in smld_preclustered.emitters))
 
     # Get nframes
     nframes = smld.n_frames > 0 ? smld.n_frames : maximum(e.frame for e in smld.emitters)
 
     # Link the localizations into blinks.
     connectID_sorted, gap_probabilities, uncertainty_scale =
-        linklocalizations(smld_preclustered, params, nframes)
+        linklocalizations(smld_preclustered, config, nframes)
+    rates = blinkrates([e.frame for e in smld_sorted.emitters], connectID_sorted, nframes,
+                       config.max_frame_gap)
     connectID_final = Vector{Int}(undef, length(connectID_sorted))
     connectID_final[perm] = connectID_sorted
 
@@ -220,11 +206,8 @@ function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T
         n_tracks,
         length(smld_combined.emitters),
         n_filtered,
-        params.k_on,
-        params.k_off,
-        params.k_bleach,
-        params.p_miss,
-        params.initial_density,
+        rates.k_off, rates.k_off_sigma,
+        rates.p_miss, rates.p_miss_sigma,
         elapsed_s,
         :lap,
         n_preclusters,

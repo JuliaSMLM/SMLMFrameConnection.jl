@@ -10,6 +10,7 @@ using SMLMFrameConnection
 using SMLMSim
 using SMLMData
 using Statistics
+using StatsBase: counts
 using Printf
 using Random
 
@@ -72,8 +73,7 @@ end
 
 function cluster_stats(smld, params)
     smld_pre = SMLMFrameConnection.precluster(smld, params)
-    clusterdata = SMLMFrameConnection.organizeclusters(smld_pre)
-    sizes = [size(c, 1) for c in clusterdata]
+    sizes = counts([e.track_id for e in smld_pre.emitters])
     multi = filter(s -> s > 1, sizes)
     return (
         n_clusters = length(sizes),
@@ -85,9 +85,7 @@ function cluster_stats(smld, params)
 end
 
 function profile_stages(smld)
-    params = SMLMFrameConnection.ParamStruct()
-    params.n_density_neighbors = 2; params.max_sigma_dist = 5.0
-    params.max_frame_gap = 5; params.max_neighbors = 2
+    params = FrameConnectConfig()
 
     # Cluster stats
     cs = cluster_stats(smld, params)
@@ -96,9 +94,6 @@ function profile_stages(smld)
 
     # Prepare intermediates for stage benchmarks
     smld_pre = SMLMFrameConnection.precluster(smld, params)
-    clusterdata = SMLMFrameConnection.organizeclusters(smld_pre)
-    k_on, k_off, k_bleach, p_miss, _ = SMLMFrameConnection.estimateparams(smld_pre, clusterdata)
-    params.k_on = k_on; params.k_off = k_off; params.k_bleach = k_bleach; params.p_miss = p_miss
     nframes = smld.n_frames
     connectID, _, _ = SMLMFrameConnection.linklocalizations(smld_pre, params, nframes)
     new_emitters = [SMLMData.Emitter2DFit{Float64}(
@@ -109,9 +104,6 @@ function profile_stages(smld)
 
     stages = [
         ("precluster",           () -> SMLMFrameConnection.precluster(smld, params)),
-        ("organizeclusters",     () -> SMLMFrameConnection.organizeclusters(smld_pre)),
-        ("estimateparams",       () -> SMLMFrameConnection.estimateparams(smld_pre, clusterdata)),
-        ("estimatedensities",    () -> SMLMFrameConnection.estimatedensities(smld_pre, clusterdata, params)),
         ("linklocalizations",    () -> SMLMFrameConnection.linklocalizations(smld_pre, params, nframes)),
         ("combinelocalizations", () -> combinelocalizations(smld_connected)),
     ]
