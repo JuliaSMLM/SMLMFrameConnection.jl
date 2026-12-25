@@ -23,13 +23,14 @@ Secondary output from `frameconnect()` containing track assignments and algorith
 - `algorithm::Symbol`: Algorithm used (`:lap`)
 - `n_preclusters::Int`: Number of preclusters formed
 - `calibration::Union{CalibrationResult, Nothing}`: Calibration diagnostics (nothing if disabled)
-- `gap_probabilities::Vector{Float64}`: Measured probability that the next localization of a
-                     blink comes 1, 2, …, `max_frame_gap` frames later (no
+- `gap_probabilities::Vector{Float64}`: Share of the localizations whose blink goes on 1, 2, …,
+                     `max_frame_gap` frames later, counted on the tracks in `connected` (no
                      entries beyond the length of the recording)
 - `uncertainty_scale::Float64`: How many times larger than reported the scatter of linked
                      localizations is, from 1 to 3, one number for the whole input. Links are
-                     decided with it; the uncertainties in the output change only with
-                     `calibration`
+                     decided with it, except those of an emitter that stays on alone at its
+                     place (a bead, a very long blink): it has its own scale and counts as one
+                     link here. The uncertainties in the output change only with `calibration`
 
 # Rate Parameter Interpretation
 

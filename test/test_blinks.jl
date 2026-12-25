@@ -61,6 +61,29 @@ include("simulated_blinks.jl")
         @test info.uncertainty_scale < 1.05
         _, info = @test_logs (:warn, r"scatter (1.9|2.0|2.1) times as far") match_mode = :any frameconnect(toosmall(returning, 2))
         @test 1.9 < info.uncertainty_scale < 2.1
+        # The shares are those of the tracks returned, also where links go back and forth
+        # between passes (localizations 1 and 2 here), and 0 where nothing is linked.
+        function shares_of_tracks(info, nframes, maxgap)
+            frame = [e.frame for e in info.connected.emitters]
+            track = tracks(info)
+            next(i) = minimum((frame[j] - frame[i] for j in eachindex(frame)
+                               if track[j] == track[i] && frame[j] > frame[i]); init = nframes)
+            gap = next.(eachindex(frame))
+            left = 1.0
+            return map(1:maxgap) do g
+                waiting = count(i -> gap[i] >= g && frame[i] + g <= nframes, eachindex(gap))
+                share = left * count(==(g), gap) / waiting
+                left -= share
+                share
+            end
+        end
+        backforth = row([1; 2; 8:6:92], [0.0; 0.0415; fill(0.055, 15)]; n_frames = 100)
+        for smld in (backforth, row([1, 2, 3, 5], [0.0, 0.0, 0.01, 0.0]; n_frames = 100),
+                     row([1], [0.0]; n_frames = 100))
+            _, info = frameconnect(smld)
+            @test info.gap_probabilities ≈ shares_of_tracks(info, 100, 5)
+        end
+        _, info = frameconnect(toosmall(returning, 2))
         # No link is longer than max_frame_gap, also where other localizations bridge the gap.
         gaps = Int[]
         last_ = Dict{Int,Int}()
@@ -120,6 +143,31 @@ include("simulated_blinks.jl")
         # Imaged in every second frame: no two localizations in successive frames.
         _, info = frameconnect(BasicSMLD(em[end-499:2:end], smld.camera, 500, 1, Dict{String,Any}()))
         @test info.n_tracks <= 15
+    end
+
+    @testset "emitters that stay on do not set the scale of the others" begin
+        # Uncertainties 2 times too small. Molecules lit for 50 frames got their own scale, their
+        # many links then looked right, and 8% of all blinks were split, linked at a scale near 1.
+        smld = toosmall(blinking(lit = 1.0, on = 50.0, off = 1000.0, frames = 1000, pixels = 40), 2)
+        _, info = frameconnect(smld)
+        split, merged = split_and_merged(smld, info)
+        @test split < 0.01
+        @test merged < 0.015
+        @test 1.8 < info.uncertainty_scale < 2.2
+        # Three beads with right uncertainties in a sparse recording: 7% of its blinks were split.
+        smld = toosmall(blinking(lit = 0.1, on = 5.0, off = 500.0, frames = 2000, pixels = 40), 2)
+        em = filter(e -> !(1.0 < e.x < 2.4 && 1.8 < e.y < 2.2), smld.emitters)
+        n = length(em)
+        for x in (1.2, 1.7, 2.2), f in 1:2000
+            push!(em, Emitter2DFit{Float64}(x + 0.001 * randn(), 2.0 + 0.001 * randn(), 2e4, 10.0,
+                                            0.001, 0.001, 0.0, 150.0, 3.0, f, 1, -round(Int, 10x), 0))
+        end
+        smld = BasicSMLD(em, smld.camera, 2000, 1, Dict{String,Any}())
+        _, info = frameconnect(smld)
+        track = tracks(info)
+        @test length(unique(track[n+1:end])) == 3
+        @test 1.8 < info.uncertainty_scale < 2.2
+        @test split_and_merged(smld, info)[1] < 0.01
     end
 
     @testset "a failed fit does not join two places" begin

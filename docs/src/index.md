@@ -105,7 +105,9 @@ The links are decided by what the data show: how often a localization is followe
 linked localizations scatter compared with their `σ_x` and `σ_y`; and how many blinks start
 per area and frame. These are measured on the links and the links made again, a few times.
 The links therefore allow for uncertainties that are reported too small, up to 3 times, or a
-sample that shakes from frame to frame; `info.uncertainty_scale` says by how much. The
+sample that shakes from frame to frame; `info.uncertainty_scale` says by how much. An emitter
+that stays on alone at its place, such as a bead, has its own scale and does not change that of
+the others. The
 uncertainties of the combined localizations are corrected only with `calibration`.
 
 ## API Reference

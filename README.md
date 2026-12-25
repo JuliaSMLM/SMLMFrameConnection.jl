@@ -54,9 +54,9 @@ config = FrameConnectConfig(max_frame_gap=10, max_sigma_dist=3.0)
 (combined, info) = frameconnect(smld, config)
 ```
 
-**Parameter guidance:** Default values work well for standard dSTORM/PALM data. `max_sigma_dist` limits how far apart localizations of one blink can be, in units of their summed uncertainties; for dense samples there is no need to lower it. For long dark states (dSTORM), increase `max_frame_gap` to 10-20. To discard single-frame blinks set `track_length=(2.0, Inf)`; a finite upper bound like `(2.0, 50.0)` also removes over-long tracks such as fiducial beads or sticky docking strands in dense DNA-PAINT. A very bright bead, whose reported uncertainty is far smaller than the shaking of the sample (more than about 3 times), still comes out in many short tracks: remove it by its photon count before frame connection.
+**Parameter guidance:** Default values work well for standard dSTORM/PALM data. `max_sigma_dist` limits how far apart localizations can be and still be compared, in units of their summed uncertainties (two that both lie within it of a third are compared too); for dense samples there is no need to lower it. For long dark states (dSTORM), increase `max_frame_gap` to 10-20. To discard single-frame blinks set `track_length=(2.0, Inf)`; a finite upper bound like `(2.0, 50.0)` also removes over-long tracks such as fiducial beads or sticky docking strands in dense DNA-PAINT. A very bright bead, whose reported uncertainty is far smaller than the shaking of the sample (more than about 3 times), still comes out in many short tracks: remove it by its photon count before frame connection.
 
-**How links are decided.** The links are decided by what the data show: how often a localization is followed after 1, 2, … `max_frame_gap` frames, whether the molecule was missed or went dark in between; how far linked localizations scatter compared with their `σ_x` and `σ_y`; and how many blinks start per area and frame. These are measured on the links and the links made again, a few times. The links therefore allow for uncertainties that are reported too small, up to 3 times, or a sample that shakes from frame to frame. `info.uncertainty_scale` says by how much, and `frameconnect` warns from 1.3 on. The uncertainties of the combined localizations are corrected only with `calibration`.
+**How links are decided.** The links are decided by what the data show: how often a localization is followed after 1, 2, … `max_frame_gap` frames, whether the molecule was missed or went dark in between; how far linked localizations scatter compared with their `σ_x` and `σ_y`; and how many blinks start per area and frame. These are measured on the links and the links made again, a few times. The links therefore allow for uncertainties that are reported too small, up to 3 times, or a sample that shakes from frame to frame. `info.uncertainty_scale` says by how much, and `frameconnect` warns from 1.3 on. An emitter that stays on alone at its place, such as a bead, has its own scale and does not change that of the others. The uncertainties of the combined localizations are corrected only with `calibration`.
 
 ## Output Format
 
@@ -74,7 +74,7 @@ config = FrameConnectConfig(max_frame_gap=10, max_sigma_dist=3.0)
 | `info.k_bleach` | Estimated bleach rate (1/frame) |
 | `info.p_miss` | Probability of missed detection |
 | `info.initial_density` | Density estimate per cluster (emitters/μm²), an average over at least 10 localization errors around it |
-| `info.gap_probabilities` | Measured probability that a blink's next localization comes 1, 2, … `max_frame_gap` frames later |
+| `info.gap_probabilities` | Share of the localizations whose blink goes on 1, 2, … `max_frame_gap` frames later, counted on the tracks |
 | `info.uncertainty_scale` | How many times farther than their reported uncertainties allow linked localizations scatter (at least 1) |
 | `info.elapsed_s` | Wall time (seconds) |
 | `info.algorithm` | Algorithm used (`:lap`) |

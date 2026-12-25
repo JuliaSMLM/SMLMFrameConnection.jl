@@ -1,6 +1,6 @@
 # SMLMFrameConnection API Overview
 
-Frame-connection for 2D SMLM data: linking localizations from the same fluorophore blinking event across consecutive frames into single, higher-precision localizations. Uses spatiotemporal LAP assignment to optimally connect temporally adjacent detections based on spatial proximity and estimated blinking kinetics.
+Frame-connection for 2D SMLM data: linking localizations from the same fluorophore blinking event across consecutive frames into single, higher-precision localizations. Uses spatiotemporal LAP assignment to optimally connect temporally adjacent detections based on their distance and on how often, how far apart and how densely localizations follow each other in the data.
 
 ## Main Functions
 
@@ -72,7 +72,7 @@ struct FrameConnectInfo{T} <: AbstractSMLMInfo
     algorithm::Symbol             # Algorithm used (:lap)
     n_preclusters::Int            # Number of preclusters formed
     calibration::Union{CalibrationResult, Nothing}  # Calibration diagnostics (nothing if disabled)
-    gap_probabilities::Vector{Float64}  # P(next localization of a blink 1, 2, … frames later)
+    gap_probabilities::Vector{Float64}  # Share of localizations whose blink goes on 1, 2, … frames later
     uncertainty_scale::Float64    # Scatter of linked localizations over the reported one (≥ 1)
 end
 ```
