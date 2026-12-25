@@ -94,7 +94,7 @@ This function defines the "ideal" frame connection result from a simulation.
 That is to say, for a simulated BasicSMLD structure `smld` with `track_id` field
 populated to indicate emitter membership of localizations, this function will
 generate an "ideal" FC result which combines all blinking events that appeared
-with frame gaps less than `max_frame_gap` of one another.  Note that for very
+at most `max_frame_gap` frames apart.  Note that for very
 high duty cycles, multiple blinking events might be mistakingly combined by
 this method (i.e., if the emitter blinks back on within `max_frame_gap` frames
 of its previous blink).  Note that localizations are not allowed to be

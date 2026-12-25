@@ -174,7 +174,8 @@ function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T
     cal_result = nothing
     smld_to_combine = smld_connected_sorted
     if config.calibration !== nothing
-        cal_result = analyze_calibration(smld_connected_sorted, config.calibration)
+        cal_result = analyze_calibration(smld_connected_sorted, config.calibration;
+                                         max_sigma_dist = config.max_sigma_dist)
         if cal_result.calibration_applied
             smld_to_combine = apply_calibration(smld_connected_sorted, cal_result)
         end
