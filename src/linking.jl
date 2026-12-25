@@ -25,7 +25,7 @@ a probability of missing a localization. That model gives an emitter that goes d
 frames almost no chance to be linked, and its rates are poorly determined in short recordings.
 Here `q`, `b` and the scale `s` of the reported uncertainties are measured on the links
 themselves: links, then `q`, `b` and `s` from the links, and again, until the links no longer
-change (`_LINK_PASSES` at most). `s` is one number for the whole input, at least 1. `b` leaves
+change, or `_LINK_PASSES` times. `s` is one number for the whole input, at least 1. `b` leaves
 out blinks at the same place, which can be the same emitter: it may light up again, but within
 `max_frame_gap` frames that is the same blink.
 
@@ -35,7 +35,9 @@ hundreds of tracks. An emitter that stays on alone at its place (`_LONE_MIN`) th
 its own, from the distances of its successive localizations.
 """
 
-# Passes over the links at most; 3 to 5 are usual.
+# Passes over the links at most; 2 to 9 were usual in simulations. In crowded samples up to 1%
+# of the links go on changing between answers that are about as good; after 60 passes the
+# shares of split and merged blinks were within 0.4 points of those after 10.
 const _LINK_PASSES = 10
 # The scale of the uncertainties counts as 1 from this many more links than there are, so that
 # a few links do not decide it.

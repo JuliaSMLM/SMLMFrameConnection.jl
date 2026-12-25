@@ -249,6 +249,14 @@ using Random
         @test info.n_tracks == 2
     end
 
+    @testset "the linking is type stable for $T" for T in (Float32, Float64)
+        em = [Emitter2DFit{T}(5.0, 5.0, 1000.0, 10.0, 0.01, 0.01, 0.0, 30.0, 3.0, f, 1, 1, f) for f in 1:3]
+        smld = BasicSMLD(em, IdealCamera(1:128, 1:128, 0.1), 3, 1, Dict{String,Any}())
+        track, gaps, scale = @inferred SMLMFrameConnection.linklocalizations(
+            smld, SMLMFrameConnection.ParamStruct(), 3)
+        @test track isa Vector{Int} && gaps isa Vector{Float64} && scale isa Float64
+    end
+
     @testset "gaps the recording is too short for" begin
         em = [make_emitter(5.0, 5.0, f; σ_pos = 0.01) for f in (1, 4, 7)]
         _, info = frameconnect(make_test_smld(em; n_frames = 7), max_frame_gap = 80)
