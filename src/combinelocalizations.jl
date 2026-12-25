@@ -19,8 +19,9 @@ localization; the result does not depend on the order of the input.
 per track: a track is emitted only if `min <= nperID <= max`. `nothing` (the
 default) disables filtering. This counts localizations sharing a `track_id`, not
 temporal frame-span. Use `(2.0, Inf)` to drop single-frame blinks, or a finite
-upper bound like `(2.0, 50.0)` to also drop over-long tracks (e.g. fiducials or
-sticky docking strands in dense DNA-PAINT data).
+upper bound like `(2.0, 50.0)` to also drop over-long tracks (e.g. fiducial beads
+or sticky docking strands in dense DNA-PAINT data). A bead that shakes by more than about 3
+times its reported uncertainty is many short tracks: remove it by its photon count before.
 """
 function combinelocalizations(smld::BasicSMLD{T,E};
     track_length::Union{Tuple{Float64,Float64},Nothing}=nothing) where {T, E<:SMLMData.AbstractEmitter}
