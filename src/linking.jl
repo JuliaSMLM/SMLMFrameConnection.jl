@@ -186,7 +186,7 @@ function _scale_lone_places!(d::_LinkInput, groups)
         nframes = d.frame[group[end]] - d.frame[group[1]] + 1
         gap(k) = d.frame[group[k]] - d.frame[group[k-1]]
         n >= _LONE_SHARE * nframes && count(k -> gap(k) == 0, 2:n) <= _LONE_DOUBLES * n || continue
-        chi2 = [_pair_chi2(d, group[k-1], group[k])[1] for k in 2:n if gap(k) == 1]
+        chi2 = [_pair_chi2(d, group[k-1], group[k])[1] for k in 2:n if gap(k) > 0]
         scale = sqrt(Statistics.median!(chi2) / (2 * log(2)))
         scale > 1 || continue
         d.σ_x[group] .*= scale

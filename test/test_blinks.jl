@@ -117,6 +117,9 @@ include("simulated_blinks.jl")
         _, info = frameconnect(BasicSMLD(em[seen], smld.camera, 500, 1, Dict{String,Any}()))
         track = tracks(info)[length(em)-499:end]
         @test maximum(count(==(k), track) for k in unique(track)) > 0.8 * length(track)
+        # Imaged in every second frame: no two localizations in successive frames.
+        _, info = frameconnect(BasicSMLD(em[end-499:2:end], smld.camera, 500, 1, Dict{String,Any}()))
+        @test info.n_tracks <= 15
     end
 
     @testset "a failed fit does not join two places" begin
