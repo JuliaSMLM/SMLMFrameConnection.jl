@@ -33,6 +33,10 @@ A bead is so bright that its reported uncertainties are far smaller than the sha
 sample, which hardly matters for the other localizations. One scale for all would cut it into
 hundreds of tracks. An emitter that stays on alone at its place (`_LONE_MIN`) therefore gets
 its own, from the distances of its successive localizations.
+
+Pairs are weighed one by one, so a failed fit with a very large uncertainty could be the next
+localization of one place and the previous one of another, micrometers away. Its links are cut
+where they would join two such places (`_cut_bridges!`).
 """
 
 # Passes over the links at most; 2 to 9 were usual in simulations. In crowded samples up to 1%
@@ -53,10 +57,17 @@ const _FIRST_PASS_CHI2 = 9.0
 const _PAIR_MAX_CHI2 = 70 * _SCALE_MAX^2
 # Blinks nearer than this many localization errors count as the same emitter lit again.
 const _SAME_PLACE = 2.0
-# A place with this many localizations, one in nearly every frame and never two, holds one
-# emitter that stays on, such as a bead: its scatter is measured by itself.
+# A place with this many localizations, in at least half of the frames from its first to its
+# last, holds one emitter that stays on, such as a bead some of whose fits were dropped: its
+# scatter is measured by itself. Two localizations in one frame may be at most this share of
+# them: of blinking neighbors that fill half of the frames, about 30% would coincide.
 const _LONE_MIN = 50
-const _LONE_SHARE = 0.9
+const _LONE_SHARE = 0.5
+const _LONE_DOUBLES = 0.05
+# A localization this many times less precise than the one before it does not lead on to a
+# place farther than 5 errors from that one.
+const _BRIDGE_PRECISION = 2.0
+const _BRIDGE_CHI2 = 25.0
 # Blinks from which the rate of new blinks at one time is estimated.
 const _RATE_MIN_BLINKS = 30
 
@@ -171,10 +182,11 @@ end
 function _scale_lone_places!(d::_LinkInput, groups)
     for group in groups
         length(group) >= _LONE_MIN || continue
-        steps = [(group[k-1], group[k]) for k in 2:length(group)]
-        any(((i, j),) -> d.frame[i] == d.frame[j], steps) && continue
-        chi2 = [_pair_chi2(d, i, j)[1] for (i, j) in steps if d.frame[j] - d.frame[i] == 1]
-        length(chi2) >= _LONE_SHARE * length(steps) || continue
+        n = length(group)
+        nframes = d.frame[group[end]] - d.frame[group[1]] + 1
+        gap(k) = d.frame[group[k]] - d.frame[group[k-1]]
+        n >= _LONE_SHARE * nframes && count(k -> gap(k) == 0, 2:n) <= _LONE_DOUBLES * n || continue
+        chi2 = [_pair_chi2(d, group[k-1], group[k])[1] for k in 2:n if gap(k) == 1]
         scale = sqrt(Statistics.median!(chi2) / (2 * log(2)))
         scale > 1 || continue
         d.σ_x[group] .*= scale
@@ -360,6 +372,32 @@ function _best_links(d::_LinkInput, pairs::_Pairs, gaps, logend, scale, lograte)
             _choose!(link, pairs, worthwhile[order[a:b]], worth[order[a:b]])
         end
         a = b + 1
+    end
+    return _cut_bridges!(link, d, pairs, scale)
+end
+
+# A failed fit has a very large uncertainty and fits to any place around it, so two places far
+# apart can both be linked to it, one before and one after. Follow each chain and compare every
+# localization with the last one that was not much less precise than its predecessors.
+function _cut_bridges!(link, d::_LinkInput, pairs::_Pairs, scale)
+    linkedto = falses(length(link))
+    for p in link
+        p != 0 && (linkedto[pairs.to[p]] = true)
+    end
+    size2(i) = d.σ_x[i] * d.σ_y[i]
+    for first_ in eachindex(link)
+        linkedto[first_] && continue
+        reference = i = first_
+        while link[i] != 0
+            j = pairs.to[link[i]]
+            if reference != i && _pair_chi2(d, reference, j)[1] > _BRIDGE_CHI2 * scale^2
+                link[i] = 0
+                reference = j
+            elseif size2(j) <= _BRIDGE_PRECISION^2 * size2(reference)
+                reference = j
+            end
+            i = j
+        end
     end
     return link
 end

@@ -112,6 +112,36 @@ include("simulated_blinks.jl")
         end
         _, info = frameconnect(BasicSMLD(em, smld.camera, 500, 1, Dict{String,Any}()))
         @test length(unique(tracks(info)[end-499:end])) <= 3
+        # Fits dropped by a filter: seen in 70% of the frames.
+        seen = [1:length(em)-500; [i for i in length(em)-499:length(em) if rand() < 0.7]]
+        _, info = frameconnect(BasicSMLD(em[seen], smld.camera, 500, 1, Dict{String,Any}()))
+        track = tracks(info)[length(em)-499:end]
+        @test maximum(count(==(k), track) for k in unique(track)) > 0.8 * length(track)
+    end
+
+    @testset "a failed fit does not join two places" begin
+        # Its uncertainty of 1 μm fits to both places, which are 800 nm apart.
+        em = [Emitter2DFit{Float64}(5.0 + x, 5.0, 1000.0, 10.0, σ, σ, 0.0, 30.0, 3.0, f, 1, 1, f)
+              for (f, x, σ) in ((1, 0.0, 0.01), (2, 0.001, 0.01), (3, 0.4, 1.0), (4, 0.8, 0.01), (5, 0.801, 0.01))]
+        _, info = frameconnect(BasicSMLD(em, IdealCamera(1:128, 1:128, 0.1), 100, 1, Dict{String,Any}()))
+        track = tracks(info)
+        @test track[1] == track[2] != track[4] == track[5]
+        # 2% failed fits among blinking emitters: no track holds good localizations of two places.
+        smld = blinking(lit = 1.0, on = 5.0, off = 200.0, frames = 500, pixels = 30)
+        Random.seed!(2)
+        failed = rand(length(smld.emitters)) .< 0.02
+        em = map(smld.emitters, failed) do e, bad
+            f = bad ? 10^(1.3 + rand()) : 1.0      # 20 to 200 times as uncertain, and as far off
+            Emitter2DFit{Float64}(e.x + (bad ? f * e.σ_x * randn() : 0.0),
+                                  e.y + (bad ? f * e.σ_y * randn() : 0.0), e.photons, e.bg,
+                                  f * e.σ_x, f * e.σ_y, 0.0, 1.0, 1.0, e.frame, 1, e.track_id, 0)
+        end
+        _, info = frameconnect(BasicSMLD(em, smld.camera, 500, 1, Dict{String,Any}()))
+        track = tracks(info)
+        for (k, x) in ((k, [e.x for (e, t, bad) in zip(em, track, failed) if t == k && !bad])
+                       for k in unique(track[failed]))
+            isempty(x) || (@test maximum(x) - minimum(x) < 0.1)
+        end
     end
 
     @testset "still molecules in crowded clusters give no warning" begin
