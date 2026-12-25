@@ -17,9 +17,10 @@ Frame-connection for 2D single molecule localization microscopy (SMLM) data: lin
     the path. Use a single-particle tracking program for such data.
 
     `frameconnect` warns when linked localizations scatter 1.3 times or more what their
-    reported uncertainties allow (`info.uncertainty_scale`). Moving molecules do that, and so
-    do uncertainties that are too small and a sample that shakes. With fewer than 100 links
-    the scatter is not measured and there is no warning.
+    reported uncertainties allow (`info.uncertainty_scale`, 3 at most). Moving molecules do
+    that, and so do uncertainties that are too small, a sample that shakes and neighboring
+    molecules linked to each other. No warning does not mean that the molecules stay in place:
+    slow ones may not set it off, nor does it come with only a few links.
 
 ## Installation
 
@@ -97,14 +98,14 @@ frameconnect(smld;
 
 - `max_sigma_dist`: Higher values allow connections over larger distances
 - `max_frame_gap`: Increase for dyes with long dark states (dSTORM: 10-20)
-- `track_length`: `(2.0, Inf)` drops single-frame blinks; `(2.0, 50.0)` also drops over-long tracks (fiducials, sticky strands). Count dropped is reported in `info.n_filtered`
+- `track_length`: `(2.0, Inf)` drops single-frame blinks; `(2.0, 50.0)` also drops over-long tracks (fiducial beads, sticky strands). A bead that shakes by more than about 3 times its reported uncertainty comes out in many short tracks: remove such beads by their photon count before frame connection. Count dropped is reported in `info.n_filtered`
 
 The links are decided by what the data show: how often a localization is followed after 1, 2, …
 `max_frame_gap` frames, whether the molecule was missed or went dark in between; how far
 linked localizations scatter compared with their `σ_x` and `σ_y`; and how many blinks start
-per area and frame. These are measured on the links and the links made again, until neither
-changes. The links therefore allow for uncertainties that are reported too small, or a sample
-that shakes from frame to frame; `info.uncertainty_scale` says by how much. The
+per area and frame. These are measured on the links and the links made again, a few times.
+The links therefore allow for uncertainties that are reported too small, up to 3 times, or a
+sample that shakes from frame to frame; `info.uncertainty_scale` says by how much. The
 uncertainties of the combined localizations are corrected only with `calibration`.
 
 ## API Reference

@@ -68,7 +68,19 @@ function _dataset_densities(clusterdata::Vector{Matrix{Float64}}, params::ParamS
             (n / sum(abs2 ∘ inv, view(c, :, 3)) * (n / sum(abs2 ∘ inv, view(c, :, 4))))^(1/4)
     end
 
-    clusterdensity = _local_density(clustercenters, minradius, params.n_density_neighbors)
+    # Clusters per area around each cluster, itself included: out to its k-th nearest
+    # neighbor, or over `minradius` where that neighbor is closer.
+    kneighbors = min(max(params.n_density_neighbors, 1), nclusters - 1)
+    kdtree = NearestNeighbors.KDTree(clustercenters)
+    _, nndist = NearestNeighbors.knn(kdtree, clustercenters, kneighbors + 1)
+    clusterdensity = zeros(nclusters)
+    for nn in 1:nclusters
+        # A hair wider, so that a center at exactly this distance counts whichever way its
+        # distance was rounded.
+        radius = (1 + 1e-9) * max(maximum(nndist[nn]), minradius[nn])
+        ninside = NearestNeighbors.inrangecount(kdtree, clustercenters[:, nn], radius)
+        clusterdensity[nn] = ninside / (pi * radius^2)
+    end
 
     # Estimate the density of underlying emitters based on cluster density. A recording of
     # one frame holds no link; counted as two frames, its density is finite.
@@ -82,20 +94,4 @@ function _dataset_densities(clusterdata::Vector{Matrix{Float64}}, params::ParamS
                       (1.0 / lambda2) * (1.0 - exp(-lambda2 * duration)))
 
     return initial_density
-end
-
-# Points per area around each of `centers` (2 × n), itself included: out to its k-th nearest
-# neighbor, or over `minradius` where that neighbor is closer.
-function _local_density(centers::Matrix{Float64}, minradius::Vector{Float64}, kneighbors::Int)
-    n = size(centers, 2)
-    kdtree = NearestNeighbors.KDTree(centers)
-    _, distances = NearestNeighbors.knn(kdtree, centers, min(max(kneighbors, 1), n - 1) + 1)
-    density = zeros(n)
-    for c in 1:n
-        # A hair wider, so that a center at exactly this distance counts whichever way its
-        # distance was rounded.
-        radius = (1 + 1e-9) * max(maximum(distances[c]), minradius[c])
-        density[c] = NearestNeighbors.inrangecount(kdtree, centers[:, c], radius) / (pi * radius^2)
-    end
-    return density
 end

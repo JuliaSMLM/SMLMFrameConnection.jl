@@ -249,10 +249,25 @@ using Random
         @test info.n_tracks == 2
     end
 
+    @testset "gaps the recording is too short for" begin
+        em = [make_emitter(5.0, 5.0, f; σ_pos = 0.01) for f in (1, 4, 7)]
+        _, info = frameconnect(make_test_smld(em; n_frames = 7), max_frame_gap = 80)
+        @test info.n_tracks == 1
+        @test length(info.gap_probabilities) == 6 && sum(info.gap_probabilities) <= 1
+        @test frameconnect(make_test_smld(em; n_frames = 7), max_frame_gap = typemax(Int))[2].n_tracks == 1
+        _, info = frameconnect(make_test_smld(em; n_frames = 7), max_frame_gap = 0)
+        @test info.n_tracks == 3 && isempty(info.gap_probabilities)
+        # Two localizations bridge a gap of 6 frames; no link spans it.
+        em = [make_emitter(5.0, 5.0, 1; σ_pos = 0.01), make_emitter(5.09, 5.0, 4; σ_pos = 0.01),
+              make_emitter(5.0, 5.0, 7; σ_pos = 0.01)]
+        _, info = frameconnect(make_test_smld(em; n_frames = 100))
+        track = [e.track_id for e in info.connected.emitters]
+        @test track[1] != track[3]
+    end
+
     @testset "integer columns of the cluster data stay exact above 2^24" begin
-        # Track IDs (column 8) and input indices (column 9) are stored in the cluster
-        # matrices; Float32 rounds integers above 2^24 = 16777216 to even neighbors,
-        # which wrote track labels to the wrong localizations on large inputs.
+        # Track IDs (column 8) are stored in the cluster matrices; Float32 rounds integers
+        # above 2^24 = 16777216 to even neighbors.
         big = 2^24 + 1
         em = [make_emitter(5.0, 5.0, 1; track_id = big),
               make_emitter(9.0, 9.0, 1; track_id = big + 2)]
@@ -261,6 +276,5 @@ using Random
         T = eltype(first(clusters))
         @test T(big) == big
         @test sort([Int(c[1, 8]) for c in clusters]) == [big, big + 2]
-        @test sort([Int(c[1, 9]) for c in clusters]) == [1, 2]
     end
 end

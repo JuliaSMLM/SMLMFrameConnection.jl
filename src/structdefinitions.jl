@@ -117,9 +117,8 @@ end
 Configuration parameters for frame connection algorithm.
 
 # Fields
-- `n_density_neighbors::Int=2`: Number of nearest preclusters used for local density
-                             estimates, over at least 10 localization errors
-                             (see `estimatedensities`)
+- `n_density_neighbors::Int=2`: Number of neighbors, at least, from which the local density
+                             of blinks is estimated, over at least 10 localization errors
 - `max_sigma_dist::Float64=5.0`: Multiplier of localization errors that defines a
                             pre-clustering distance threshold (see `precluster`)
 - `max_frame_gap::Int=5`: Maximum number of frames from one localization of a blink to the
@@ -131,9 +130,11 @@ Configuration parameters for frame connection algorithm.
                    as a combined localization (`lo <= nperID <= hi`). Counts localizations
                    sharing a `track_id`, not temporal frame-span. `nothing` (default) disables
                    filtering. Use `(2.0, Inf)` to drop single-frame blinks, or `(2.0, 50.0)`
-                   to also drop over-long tracks (e.g. fiducials, sticky docking strands in
-                   dense DNA-PAINT). Mirrors the `(min, max)` filter idiom used elsewhere in
-                   the ecosystem. See `combinelocalizations`.
+                   to also drop over-long tracks (e.g. fiducial beads, sticky docking
+                   strands in dense DNA-PAINT). A bead that shakes by more than about 3 times
+                   its reported uncertainty is many short tracks: remove it by its photon count
+                   before. Mirrors the `(min, max)` filter idiom used elsewhere in the
+                   ecosystem. See `combinelocalizations`.
 - `calibration::Union{CalibrationConfig, Nothing}=nothing`: Optional uncertainty calibration
 
 # Example

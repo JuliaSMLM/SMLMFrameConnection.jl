@@ -65,6 +65,7 @@ using Statistics
         info = still(blinking(1.0), config)
         @test single(info) > 0.5
         @test info.uncertainty_scale < 1.05
+        @test info.calibration.calibration_applied
         @test abs(info.calibration.k_scale - 1) < 0.1
     end
     @testset "clusters with blinks much shorter than a frame" begin
@@ -72,6 +73,7 @@ using Statistics
         # reported precision is right.
         info = still(blinking(1.0; on = 0.05, k_on = 2.0, photons = 6e5, pixels = 64), config)
         @test info.uncertainty_scale < 1.05
+        @test info.calibration.calibration_applied
         @test abs(info.calibration.k_scale - 1) < 0.05
     end
 end

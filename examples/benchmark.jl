@@ -99,7 +99,6 @@ function profile_stages(smld)
     clusterdata = SMLMFrameConnection.organizeclusters(smld_pre)
     k_on, k_off, k_bleach, p_miss, _ = SMLMFrameConnection.estimateparams(smld_pre, clusterdata)
     params.k_on = k_on; params.k_off = k_off; params.k_bleach = k_bleach; params.p_miss = p_miss
-    params.initial_density = SMLMFrameConnection.estimatedensities(smld_pre, clusterdata, params)
     nframes = smld.n_frames
     connectID, _, _ = SMLMFrameConnection.linklocalizations(smld_pre, params, nframes)
     new_emitters = [SMLMData.Emitter2DFit{Float64}(

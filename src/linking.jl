@@ -8,9 +8,9 @@ two explanations compete for every pair `i`, `j` of a pre-cluster, `g` frames ap
 - `j` is the next localization of `i`: probability `q[g]`, times the normal density of
   their distance, with covariance `s²(Σᵢ + Σⱼ)`. The density is what remains after
   integrating over the emitter's true position.
-- `i` is the last of its blink and `j` the first of another: probability
+- `i` is the last of its blink and `j` the first of another emitter's: probability
   `D = 1 - (q[1] + … + q[max_frame_gap])` (summed only to the end of the recording), times
-  `b`, the blinks that start per area and frame around `j`.
+  `b`, the blinks that start per area and frame around `j` at that time.
 
 The logarithm of their ratio is what a link is worth,
 
@@ -24,21 +24,41 @@ There, `q` and `b` follow from a model with rates of turning on, turning off and
 a probability of missing a localization. That model gives an emitter that goes dark for a few
 frames almost no chance to be linked, and its rates are poorly determined in short recordings.
 Here `q`, `b` and the scale `s` of the reported uncertainties are measured on the links
-themselves: links, then `q`, `b` and `s` from the links, and again, until they no longer
-change (`_LINK_PASSES` at most). `s` is at least 1.
+themselves: links, then `q`, `b` and `s` from the links, and again, until the links no longer
+change (`_LINK_PASSES` at most). `s` is one number for the whole input, at least 1. `b` leaves
+out blinks at the same place, which can be the same emitter: it may light up again, but within
+`max_frame_gap` frames that is the same blink.
+
+A bead is so bright that its reported uncertainties are far smaller than the shaking of the
+sample, which hardly matters for the other localizations. One scale for all would cut it into
+hundreds of tracks. An emitter that stays on alone at its place (`_LONE_MIN`) therefore gets
+its own, from the distances of its successive localizations.
 """
 
-# Passes over the links at most; 2 to 4 are usual.
-const _LINK_PASSES = 8
-# Fewest links from which the scale of the uncertainties is measured.
-const _SCALE_MIN_LINKS = 100
+# Passes over the links at most; 3 to 5 are usual.
+const _LINK_PASSES = 10
+# The scale of the uncertainties counts as 1 from this many more links than there are, so that
+# a few links do not decide it.
+const _SCALE_PRIOR_LINKS = 20
+# Links to the next frame from which the scale is measured on these alone.
+const _SCALE_MIN_NEAR = 20
 # Largest scale: beyond it distances up to the pre-clustering limit all look alike.
 const _SCALE_MAX = 3.0
 # The first pass has no links yet. It takes a localization's next one to be the first later
 # one within 3 errors: 99% of the pairs of one emitter whose uncertainties are right.
 const _FIRST_PASS_CHI2 = 9.0
+# Pairs farther apart than this are never worth a link, not even at the largest scale.
+const _PAIR_MAX_CHI2 = 70 * _SCALE_MAX^2
+# Blinks nearer than this many localization errors count as the same emitter lit again.
+const _SAME_PLACE = 2.0
+# A place with this many localizations, one in nearly every frame and never two, holds one
+# emitter that stays on, such as a bead: its scatter is measured by itself.
+const _LONE_MIN = 50
+const _LONE_SHARE = 0.9
+# Blinks from which the rate of new blinks at one time is estimated.
+const _RATE_MIN_BLINKS = 30
 
-# The sorted input as columns, and the localizations of each pre-cluster in order of frame.
+# The sorted input as columns.
 struct _LinkInput
     x::Vector{Float64}
     y::Vector{Float64}
@@ -47,26 +67,26 @@ struct _LinkInput
     σ_xy::Vector{Float64}
     frame::Vector{Int}
     dataset::Vector{Int}
-    groups::Vector{Vector{Int}}
     nframes::Int
 end
 
-function _LinkInput(smld::BasicSMLD, nframes::Int)
-    em = smld.emitters
-    frame = Int[e.frame for e in em]
-    group = Int[e.track_id for e in em]
-    groups = [Int[] for _ in 1:maximum(group; init = 0)]
-    for i in sortperm(frame)
-        push!(groups[group[i]], i)
-    end
-    return _LinkInput(Float64[e.x for e in em], Float64[e.y for e in em],
-                      Float64[e.σ_x for e in em], Float64[e.σ_y for e in em],
-                      Float64[e.σ_xy for e in em], frame, Int[e.dataset for e in em],
-                      groups, nframes)
+_LinkInput(smld::BasicSMLD, nframes::Int) =
+    _LinkInput((Float64[getproperty(e, f) for e in smld.emitters]
+                for f in (:x, :y, :σ_x, :σ_y, :σ_xy))...,
+               Int[e.frame for e in smld.emitters], Int[e.dataset for e in smld.emitters],
+               nframes)
+
+# The pairs that can be linked: `from[p]` and `to[p]` are in one pre-cluster, `gap[p]` frames
+# apart. `chi2` is their squared distance in units of their summed covariance, `logdet` the
+# logarithm of its determinant. In order of `from`, then of frame.
+struct _Pairs
+    from::Vector{Int}
+    to::Vector{Int}
+    gap::Vector{Int}
+    chi2::Vector{Float64}
+    logdet::Vector{Float64}
 end
 
-# Squared distance of two localizations in units of their summed covariance, and the
-# determinant of that covariance.
 function _pair_chi2(d::_LinkInput, i, j)
     sxx = d.σ_x[i]^2 + d.σ_x[j]^2
     sxy = d.σ_xy[i] + d.σ_xy[j]
@@ -76,93 +96,150 @@ function _pair_chi2(d::_LinkInput, i, j)
     return dx^2 / sxx + sxx * (dy - (sxy / sxx) * dx)^2 / det, det
 end
 
+function _Pairs(d::_LinkInput, groups::Vector{Vector{Int}}, maxgap::Int)
+    pairs = _Pairs(Int[], Int[], Int[], Float64[], Float64[])
+    for group in groups
+        for a in eachindex(group)
+            i = group[a]
+            for b in a+1:length(group)
+                j = group[b]
+                gap = d.frame[j] - d.frame[i]
+                gap > maxgap && break
+                gap == 0 && continue
+                chi2, det = _pair_chi2(d, i, j)
+                chi2 <= _PAIR_MAX_CHI2 || continue
+                push!(pairs.from, i)
+                push!(pairs.to, j)
+                push!(pairs.gap, gap)
+                push!(pairs.chi2, chi2)
+                push!(pairs.logdet, log(det))
+            end
+        end
+    end
+    return pairs
+end
+
 """
     track, gaps, scale = linklocalizations(smld::BasicSMLD, params::ParamStruct, nframes::Int)
 
-Link the localizations of the pre-clustered `smld` into blinks (see `_LINK_PASSES` and the
-text at the head of this file).
+Link the localizations of the pre-clustered `smld` into blinks (see the text at the head of
+this file).
 
 # Outputs
 - `track`: the blink of each localization, `1:nblinks`
 - `gaps`: `gaps[g]`, the probability that the next localization of a blink comes `g` frames
-  later, for `g = 1:max_frame_gap`
+  later, for `g` up to `max_frame_gap` or to the length of the recording
 - `scale`: how many times larger than reported the uncertainties are, at least 1
 """
 function linklocalizations(smld::BasicSMLD, params::ParamStruct, nframes::Int)
     d = _LinkInput(smld, nframes)
-    maxgap = max(params.max_frame_gap, 1)
-    next = _first_next(d, maxgap)
-    track = Vector{Int}(undef, length(next))
-    for (k, group) in enumerate(d.groups)
-        track[group] .= k
+    precluster = Int[e.track_id for e in smld.emitters]
+    maxgap = clamp(params.max_frame_gap, 0, max(nframes - 1, 0))
+    groups = _by_value(precluster)
+    foreach(group -> sort!(group; by = i -> d.frame[i]), groups)
+    reported = copy(d.σ_x)
+    _scale_lone_places!(d, groups)
+    pairs = _Pairs(d, groups, maxgap)
+    # link[i]: the pair that leads from localization i to the next of its blink, 0 if none
+    link = _first_links(pairs, length(d.x))
+    gaps, logend = _gap_probabilities(d, pairs, link, maxgap)
+    scale = _uncertainty_scale(pairs, link)
+    lograte = _log_blink_rate(d, precluster, scale, params.n_density_neighbors)
+    for pass in 1:_LINK_PASSES
+        newlink = _best_links(d, pairs, gaps, logend, scale, lograte)
+        changed = count(newlink .!= link)
+        link = newlink
+        # Settled: the same links again (in large data, all but 1 in 10,000).
+        pass > 1 && changed <= length(link) ÷ 10_000 && break
+        newgaps, newlogend = _gap_probabilities(d, pairs, link, maxgap)
+        newscale = _uncertainty_scale(pairs, link)
+        newlograte = _log_blink_rate(d, _tracks(pairs, link), newscale, params.n_density_neighbors)
+        if pass > 3     # half steps, for links that go back and forth
+            newgaps, newlogend = (newgaps .+ gaps) ./ 2, (newlogend .+ logend) ./ 2
+            newscale, newlograte = (newscale + scale) / 2, (newlograte .+ lograte) ./ 2
+        end
+        gaps, logend, scale, lograte = newgaps, newlogend, newscale, newlograte
     end
-    gaps, scale = _gap_probabilities(d, next, maxgap), _uncertainty_scale(d, next)
-    for _ in 1:_LINK_PASSES
-        density = _blink_density(d, track, scale, params.n_density_neighbors)
-        _best_next!(next, d, gaps, scale, density)
-        track = _follow(next)
-        newgaps, newscale = _gap_probabilities(d, next, maxgap), _uncertainty_scale(d, next)
-        settled = abs(newscale - scale) < 0.005 &&
-                  all(abs.(newgaps .- gaps) .< 0.01 .* gaps .+ 1e-5)
-        gaps, scale = newgaps, newscale
-        settled && break
-    end
-    return track, gaps, scale
+    # The scale for the user is over the uncertainties as they were reported.
+    return _tracks(pairs, link), gaps, _uncertainty_scale(pairs, link, d.σ_x ./ reported)
 end
 
-# Before there are links: the first later localization of the same pre-cluster within 3 errors.
-function _first_next(d::_LinkInput, maxgap)
-    next = zeros(Int, length(d.x))
-    for group in d.groups, a in eachindex(group)
-        i = group[a]
-        for b in a+1:length(group)
-            j = group[b]
-            gap = d.frame[j] - d.frame[i]
-            gap > maxgap && break
-            if gap > 0 && _pair_chi2(d, i, j)[1] < _FIRST_PASS_CHI2
-                next[i] = j
-                break
-            end
+# Enlarge the uncertainties of each emitter that stays on alone at its place by its own scale.
+# `groups`: the localizations of each pre-cluster in order of frame.
+function _scale_lone_places!(d::_LinkInput, groups)
+    for group in groups
+        length(group) >= _LONE_MIN || continue
+        steps = [(group[k-1], group[k]) for k in 2:length(group)]
+        any(((i, j),) -> d.frame[i] == d.frame[j], steps) && continue
+        chi2 = [_pair_chi2(d, i, j)[1] for (i, j) in steps if d.frame[j] - d.frame[i] == 1]
+        length(chi2) >= _LONE_SHARE * length(steps) || continue
+        scale = sqrt(Statistics.median!(chi2) / (2 * log(2)))
+        scale > 1 || continue
+        d.σ_x[group] .*= scale
+        d.σ_y[group] .*= scale
+        d.σ_xy[group] .*= scale^2
+    end
+    return d
+end
+
+# Before there are links: the first later localization within 3 errors. (A hair more, so that
+# rounding does not decide about one at exactly that distance.)
+function _first_links(pairs::_Pairs, n)
+    link = zeros(Int, n)
+    for p in eachindex(pairs.from)
+        if link[pairs.from[p]] == 0 && pairs.chi2[p] <= _FIRST_PASS_CHI2 * (1 + 1e-9)
+            link[pairs.from[p]] = p
         end
     end
-    return next
+    return link
 end
 
 # gaps[g] from the links: of the localizations not followed within g - 1 frames, and with at
 # least g frames of the recording left, the share followed g frames later. A half is added to
-# the count so that no gap is impossible because it was not seen.
-function _gap_probabilities(d::_LinkInput, next, maxgap)
+# the count so that no gap is impossible because it was not seen. logend[h+1] is the logarithm
+# of the probability of no next localization within h frames.
+function _gap_probabilities(d::_LinkInput, pairs::_Pairs, link, maxgap)
     followed, waiting = zeros(maxgap), zeros(maxgap)
-    for i in eachindex(next)
-        gap = next[i] == 0 ? maxgap + 1 : d.frame[next[i]] - d.frame[i]
+    for i in eachindex(link)
+        gap = link[i] == 0 ? maxgap + 1 : pairs.gap[link[i]]
         for g in 1:min(gap, maxgap, d.nframes - d.frame[i])
             waiting[g] += 1
         end
         gap <= maxgap && (followed[gap] += 1)
     end
-    gaps = zeros(maxgap)
-    left = 1.0
+    gaps, logend = zeros(maxgap), zeros(maxgap + 1)
     for g in 1:maxgap
-        share = (followed[g] + 0.5) / (waiting[g] + 1)
-        gaps[g] = left * share
-        left *= 1 - share
+        # No localization has g frames left: such a gap cannot occur.
+        share = waiting[g] == 0 ? 0.0 : (followed[g] + 0.5) / (waiting[g] + 1)
+        gaps[g] = exp(logend[g]) * share
+        logend[g+1] = logend[g] + log1p(-share)
     end
-    return gaps
+    return gaps, logend
 end
 
 # How many times larger than reported the uncertainties are: from the median of the squared
 # distances of linked localizations, 2log(2) if they are right. A median, because failed fits
-# and links to a neighbor are far out.
-function _uncertainty_scale(d::_LinkInput, next)
-    chi2 = [_pair_chi2(d, i, next[i])[1] for i in eachindex(next) if next[i] != 0]
-    length(chi2) < _SCALE_MIN_LINKS && return 1.0
-    return clamp(sqrt(Statistics.median!(chi2) / (2 * log(2))), 1.0, _SCALE_MAX)
+# and links to a neighbor are far out. From the links to the next frame, if there are enough:
+# in crowded clusters the others lead more often to a neighbor, a larger scale admits more of
+# those, and the scale would run up. `unscaled[i]` is the factor by which the uncertainties of
+# localization `i` were enlarged before.
+function _uncertainty_scale(pairs::_Pairs, link, unscaled = nothing)
+    links = [p for p in link if p != 0]
+    near = [p for p in links if pairs.gap[p] == 1]
+    length(near) >= _SCALE_MIN_NEAR && (links = near)
+    isempty(links) && return 1.0
+    chi2 = [pairs.chi2[p] * (unscaled === nothing ? 1.0 : unscaled[pairs.from[p]]^2) for p in links]
+    n = length(chi2)
+    ratio = Statistics.median!(chi2) / (2 * log(2))
+    return clamp(sqrt((n * ratio + _SCALE_PRIOR_LINKS) / (n + _SCALE_PRIOR_LINKS)), 1.0, _SCALE_MAX)
 end
 
-# Blinks per area around each localization, from the centers of the tracks of its dataset.
-function _blink_density(d::_LinkInput, track, scale, kneighbors)
+# Logarithm of the blinks that start per area and frame at the place and time of each
+# localization, from the tracks of its dataset: blinks per area around it, times the share of
+# them that start in one frame at that time of the recording.
+function _log_blink_rate(d::_LinkInput, track, scale, kneighbors)
     ntracks = maximum(track; init = 0)
-    first_ = zeros(Int, ntracks)
+    first_ = zeros(Int, ntracks)      # the first localization of each track
     n, w, wx, wy = zeros(Int, ntracks), zeros(ntracks), zeros(ntracks), zeros(ntracks)
     for i in eachindex(track)
         k = track[i]
@@ -173,17 +250,67 @@ function _blink_density(d::_LinkInput, track, scale, kneighbors)
         wx[k] += wi * (d.x[i] - d.x[first_[k]])
         wy[k] += wi * (d.y[i] - d.y[first_[k]])
     end
-    density = zeros(ntracks)
+    start = fill(typemax(Int), ntracks)
+    for i in eachindex(track)
+        start[track[i]] = min(start[track[i]], d.frame[i])
+    end
+    logdensity = zeros(ntracks)
+    logtime = Dict{Int,Vector{Float64}}()
     for tracks in _by_value(d.dataset[first_])
         centers = Matrix{Float64}(undef, 2, length(tracks))
         for (c, k) in enumerate(tracks)
             centers[1, c] = d.x[first_[k]] + wx[k] / w[k]
             centers[2, c] = d.y[first_[k]] + wy[k] / w[k]
         end
-        minradius = _DENSITY_MIN_RADIUS .* scale .* sqrt.(n[tracks] ./ w[tracks])
-        density[tracks] = _local_density(centers, minradius, kneighbors)
+        errors = scale .* sqrt.(n[tracks] ./ w[tracks])
+        logdensity[tracks] = log.(_neighbor_density(centers, errors, kneighbors))
+        logtime[d.dataset[first_[tracks[1]]]] = _log_start_share(start[tracks], d.nframes)
     end
-    return density[track]
+    return [logdensity[track[i]] + logtime[d.dataset[i]][d.frame[i]] for i in eachindex(track)]
+end
+
+# Blinks per area around each of `centers` (2 × n), without those that can be the same emitter
+# lit again: within 10 localization errors, or as far out as it takes to count `kneighbors`.
+function _neighbor_density(centers, errors, kneighbors)
+    n = size(centers, 2)
+    kdtree = NearestNeighbors.KDTree(centers)
+    density = zeros(n)
+    for c in 1:n
+        center = centers[:, c]
+        inner = _SAME_PLACE * errors[c]
+        same = NearestNeighbors.inrangecount(kdtree, center, inner)
+        outer = _DENSITY_MIN_RADIUS * errors[c] * (1 + 1e-9)
+        others = NearestNeighbors.inrangecount(kdtree, center, outer) - same
+        while others < max(kneighbors, 1) && others + same < n
+            outer *= 2
+            others = NearestNeighbors.inrangecount(kdtree, center, outer) - same
+        end
+        density[c] = max(others, 1) / (π * (outer^2 - inner^2))
+    end
+    return density
+end
+
+# Logarithm of the share of the blinks that start in each frame: from the frames around it
+# that hold at least `_RATE_MIN_BLINKS` starts. Blinks of the first frame may have been on
+# before, and are left out.
+function _log_start_share(start, nframes)
+    cumulative = zeros(Int, nframes + 1)
+    for f in start
+        f > 1 && (cumulative[f+1] += 1)
+    end
+    cumsum!(cumulative, cumulative)
+    share = zeros(nframes)
+    for f in 1:nframes
+        half = 1
+        lo, hi = max(2, f - half), min(nframes, f + half)
+        while cumulative[hi+1] - cumulative[lo] < _RATE_MIN_BLINKS && (lo > 2 || hi < nframes)
+            half *= 2
+            lo, hi = max(2, f - half), min(nframes, f + half)
+        end
+        seen = hi < lo ? 0 : cumulative[hi+1] - cumulative[lo]
+        share[f] = log(max(seen, 0.5) / (max(hi - lo + 1, 1) * length(start)))
+    end
+    return share
 end
 
 # The indices of each distinct value of `v`.
@@ -194,90 +321,84 @@ function _by_value(v)
     return [order[a:b] for (a, b) in zip(starts, stops)]
 end
 
-# The next localization of each one, 0 for the last of a blink: the links with the largest
-# total worth.
-function _best_next!(next, d::_LinkInput, gaps, scale, density)
-    fill!(next, 0)
-    maxgap = length(gaps)
-    # logend[h+1]: log of the probability of no next localization in h more frames
-    logend = log.(1 .- [0.0; cumsum(gaps)])
+# The links with the largest total worth, as in `linklocalizations`.
+function _best_links(d::_LinkInput, pairs::_Pairs, gaps, logend, scale, lograte)
+    n = length(d.x)
+    link = zeros(Int, n)
     loggaps = log.(gaps)
-    logstart = log.(density ./ d.nframes)
+    maxgap = length(gaps)
     lognorm = log(2π * scale^2)
-    links = Tuple{Int,Int,Float64}[]
-    for group in d.groups
-        length(group) == 1 && continue
-        empty!(links)
-        parent = collect(eachindex(group))
-        for a in eachindex(group)
-            i = group[a]
-            for b in a+1:length(group)
-                j = group[b]
-                gap = d.frame[j] - d.frame[i]
-                gap > maxgap && break
-                gap == 0 && continue
-                chi2, det = _pair_chi2(d, i, j)
-                worth = loggaps[gap] - lognorm - log(det) / 2 - chi2 / (2 * scale^2) -
-                        logend[min(maxgap, d.nframes - d.frame[i])+1] - logstart[j]
-                if worth > 0
-                    push!(links, (a, b, worth))
-                    _uf_union!(parent, a, b)
-                end
-            end
-        end
-        isempty(links) && continue
-        # Links that share no localization, directly or through others, are chosen apart.
-        for set in _by_value([_uf_find!(parent, a) for (a, _, _) in links])
-            _choose!(next, group, view(links, set))
+    worthwhile, worth = Int[], Float64[]
+    # Links compete when they lead from or to the same localization, directly or through
+    # others: `i` stands for a localization that is linked on, `n + j` for one linked to.
+    parent = collect(1:2n)
+    for p in eachindex(pairs.from)
+        i, j = pairs.from[p], pairs.to[p]
+        w = loggaps[pairs.gap[p]] - lognorm - pairs.logdet[p] / 2 -
+            pairs.chi2[p] / (2 * scale^2) - logend[min(maxgap, d.nframes - d.frame[i])+1] -
+            lograte[j]
+        if w > 0
+            push!(worthwhile, p)
+            push!(worth, w)
+            _uf_union!(parent, i, n + j)
         end
     end
-    return next
+    root = [_uf_find!(parent, pairs.from[p]) for p in worthwhile]
+    order = sortperm(root)
+    a = 1
+    while a <= length(order)
+        b = a
+        while b < length(order) && root[order[b+1]] == root[order[a]]
+            b += 1
+        end
+        if a == b
+            p = worthwhile[order[a]]
+            link[pairs.from[p]] = p
+        else
+            _choose!(link, pairs, worthwhile[order[a:b]], worth[order[a:b]])
+        end
+        a = b + 1
+    end
+    return link
 end
 
-# Choose among links (from, to, worth > 0) so that no localization has two next or two
-# previous ones and the total worth is largest.
-function _choose!(next, group, links)
-    from = unique(first.(links))
-    to = unique(getindex.(links, 2))
-    if length(from) == length(links) == length(to)   # no two compete
-        for (a, b, _) in links
-            next[group[a]] = group[b]
-        end
-        return next
-    end
+# Of links that compete, choose those with the largest total worth.
+function _choose!(link, pairs::_Pairs, competing, worth)
+    from = unique(pairs.from[p] for p in competing)
+    to = unique(pairs.to[p] for p in competing)
     size_ = max(length(from), length(to))
     size_ > _LARGE_ASSIGNMENT && _warn_large_assignment(size_)
-    cost = zeros(size_, size_)
-    row = Dict(a => k for (k, a) in enumerate(from))
-    column = Dict(b => k for (k, b) in enumerate(to))
-    for (a, b, worth) in links
-        cost[row[a], column[b]] = -worth
+    row = Dict(i => k for (k, i) in enumerate(from))
+    column = Dict(j => k for (k, j) in enumerate(to))
+    cost, pair = zeros(size_, size_), zeros(Int, size_, size_)
+    for (p, w) in zip(competing, worth)
+        r, c = row[pairs.from[p]], column[pairs.to[p]]
+        cost[r, c], pair[r, c] = -w, p
     end
     assignment, _ = Hungarian.hungarian(cost)
-    for (k, a) in enumerate(from)
-        c = assignment[k]
-        if 1 <= c <= length(to) && cost[k, c] < 0
-            next[group[a]] = group[to[c]]
-        end
+    for r in eachindex(from)
+        c = assignment[r]
+        c != 0 && pair[r, c] != 0 && (link[from[r]] = pair[r, c])
     end
-    return next
+    return link
 end
 
-# Number the chains of `next`: 1 for the blink of the first localization, and so on.
-function _follow(next)
-    hasprevious = falses(length(next))
-    for j in next
-        j != 0 && (hasprevious[j] = true)
+# Number the chains of links: 1 for the blink of the first localization, and so on.
+function _tracks(pairs::_Pairs, link)
+    linkedto = falses(length(link))
+    for p in link
+        p != 0 && (linkedto[pairs.to[p]] = true)
     end
-    track = zeros(Int, length(next))
+    track = zeros(Int, length(link))
     ntracks = 0
-    for i in eachindex(next)
-        hasprevious[i] && continue
+    for i in eachindex(link)
+        linkedto[i] && continue
         ntracks += 1
         j = i
-        while j != 0
+        while true
             track[j] = ntracks
-            j = next[j]
+            link[j] == 0 && break
+            j = pairs.to[link[j]]
         end
     end
     return track

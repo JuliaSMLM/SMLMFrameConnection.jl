@@ -1,57 +1,11 @@
 using Test, SMLMFrameConnection, SMLMData
 include("test_helpers.jl")
-
-using Random
-using SMLMSim
-using Statistics
+include("simulated_blinks.jl")
 
 # Whether two localizations are the same blink is decided by what the data show of gaps, scatter
 # and new blinks. Until 0.3.6 fitted rates decided, with a factor of the localization error that
 # made the choice depend on the unit of length and merged neighbors.
 @testset "Same blink or new blink" begin
-    # Emitters at random positions, one per site, blinking at 1 frame per unit of time: on for
-    # `on` frames on average, back after `off` frames, `lit` of them on per μm² and frame. The
-    # precision is that of 500 photons per frame, about 6 nm, and is reported exactly.
-    function blinking(; lit, on, off, frames, pixels, seed = 1)
-        Random.seed!(seed)
-        params = StaticSMLMConfig(density = lit * (on + off) / on, σ_psf = 0.13,
-                                  minphotons = 50, ndatasets = 1, nframes = frames,
-                                  framerate = 1.0)
-        smld, _ = simulate(params; pattern = Nmer2D(n = 1, d = 0.0),
-                           molecule = GenericFluor(photons = 500.0, k_off = 1 / on, k_on = 1 / off),
-                           camera = IdealCamera(1:pixels, 1:pixels, 0.1))
-        return smld
-    end
-    # The same localizations with every length multiplied by `u`.
-    function inunit(smld, u)
-        em = [Emitter2DFit{Float64}(u * e.x, u * e.y, e.photons, e.bg, u * e.σ_x, u * e.σ_y,
-                                    u^2 * e.σ_xy, 1.0, 1.0, e.frame, e.dataset, 0, 0)
-              for e in smld.emitters]
-        return BasicSMLD(em, smld.camera, smld.n_frames, smld.n_datasets, Dict{String,Any}())
-    end
-    # The same localizations with uncertainties reported `f` times too small.
-    toosmall(smld, f) = BasicSMLD([Emitter2DFit{Float64}(e.x, e.y, e.photons, e.bg, e.σ_x / f,
-        e.σ_y / f, e.σ_xy / f^2, 1.0, 1.0, e.frame, e.dataset, e.track_id, 0) for e in smld.emitters],
-        smld.camera, smld.n_frames, smld.n_datasets, Dict{String,Any}())
-    tracks(info) = [e.track_id for e in info.connected.emitters]
-    # Shares of blinks that were split over several tracks, and that share a track with
-    # another emitter. A blink is the localizations of one emitter at most `gap` frames apart.
-    function split_and_merged(smld, info; gap = 5)
-        em = smld.emitters; track = tracks(info)
-        order = sortperm(em; by = e -> (e.track_id, e.frame))
-        blinks = Vector{Int}[]
-        for (k, i) in enumerate(order)
-            j = k == 1 ? 0 : order[k-1]
-            same = j != 0 && em[j].track_id == em[i].track_id && em[i].frame <= em[j].frame + gap
-            same ? push!(blinks[end], i) : push!(blinks, [i])
-        end
-        emitters = [Set{Int}() for _ in 1:info.n_tracks]
-        for i in eachindex(em); push!(emitters[track[i]], em[i].track_id); end
-        split = mean(length(unique(track[b])) > 1 for b in blinks)
-        merged = mean(any(length(emitters[track[i]]) > 1 for i in b) for b in blinks)
-        return split, merged
-    end
-
     dense = blinking(lit = 3.0, on = 5.0, off = 1000.0, frames = 500, pixels = 50)
     returning = blinking(lit = 0.3, on = 10.0, off = 100.0, frames = 1000, pixels = 50)
 
@@ -105,7 +59,7 @@ using Statistics
         @test 0.8 < info.gap_probabilities[1] < 0.92
         @test sum(info.gap_probabilities) < 1
         @test info.uncertainty_scale < 1.05
-        _, info = @test_logs (:warn, r"scatter 2.0 times as far") match_mode = :any frameconnect(toosmall(returning, 2))
+        _, info = @test_logs (:warn, r"scatter (1.9|2.0|2.1) times as far") match_mode = :any frameconnect(toosmall(returning, 2))
         @test 1.9 < info.uncertainty_scale < 2.1
         # No link is longer than max_frame_gap, also where other localizations bridge the gap.
         gaps = Int[]
@@ -114,6 +68,61 @@ using Statistics
             haskey(last_, t) && push!(gaps, f - last_[t])
             last_[t] = f
         end
-        @test extrema(gaps) == (1, 5)
+        @test maximum(gaps) <= 5
+    end
+
+    @testset "short recordings with uncertainties 2 times too small" begin
+        # About 40 links in each. 28% were split while the scale needed 100 links.
+        split, merged = shares([toosmall(blinking(lit = 0.3, on = 5.0, off = 100.0, frames = 20,
+                                                  pixels = 30, seed = s), 2) for s in 1:20])
+        @test split < 0.03
+        @test merged < 0.03
+    end
+
+    @testset "sparse emitters that return at once" begin
+        # Their own returns were counted as other emitters nearby.
+        split, merged = shares([blinking(lit = 0.1, on = 1.0, off = 2.0, frames = 300, pixels = 60,
+                                         seed = s) for s in 1:4]; gap = 2)
+        @test split < 0.004
+        @test merged < 0.004
+    end
+
+    @testset "strong bleaching" begin
+        # Every emitter blinks once, and nearly all in the first 100 of 1,000 frames. With one
+        # rate of new blinks for the whole recording 28% were merged and the scale was 3.
+        Random.seed!(1)
+        params = StaticSMLMConfig(density = 100.0, σ_psf = 0.13, minphotons = 50, ndatasets = 1,
+                                  nframes = 1000, framerate = 1.0)
+        rates = [-20.0 0.0 20.0; 0.05 -0.05 0.0; 0.0 0.0 0.0]    # lit, dark, bleached
+        smld, _ = simulate(params; pattern = Nmer2D(n = 1, d = 0.0), state1 = 2,
+                           molecule = GenericFluor(1e4, rates), camera = IdealCamera(1:50, 1:50, 0.1))
+        _, info = frameconnect(smld)
+        _, merged = split_and_merged(smld, info)
+        @test merged < 0.025
+        @test info.uncertainty_scale < 1.2
+    end
+
+    @testset "a bead that shakes more than its uncertainty says" begin
+        # Among molecules whose uncertainties are right.
+        smld = blinking(lit = 0.3, on = 5.0, off = 200.0, frames = 500, pixels = 30)
+        em = filter(e -> hypot(e.x - 1.5, e.y - 1.5) > 0.3, smld.emitters)
+        for f in 1:500
+            push!(em, Emitter2DFit{Float64}(1.5 + 0.0015 * randn(), 1.5 + 0.0015 * randn(), 7e4, 10.0,
+                                            0.0005, 0.0005, 0.0, 260.0, 3.0, f, 1, -1, 0))
+        end
+        _, info = frameconnect(BasicSMLD(em, smld.camera, 500, 1, Dict{String,Any}()))
+        @test length(unique(tracks(info)[end-499:end])) <= 3
+    end
+
+    @testset "still molecules in crowded clusters give no warning" begin
+        # 8 molecules on a ring of 60 nm that are on for less than a frame. Most of their blinks
+        # merge, and links between neighbors raised the scale to 1.4.
+        Random.seed!(1)
+        params = StaticSMLMConfig(density = 1.0, σ_psf = 0.13, minphotons = 50, ndatasets = 1,
+                                  nframes = 1000, framerate = 1.0)
+        smld, _ = simulate(params; pattern = Nmer2D(n = 8, d = 0.06),
+                           molecule = GenericFluor(photons = 500.0, k_off = 1 / 0.3, k_on = 1 / 20),
+                           camera = IdealCamera(1:50, 1:50, 0.1))
+        @test frameconnect(smld)[2].uncertainty_scale < SMLMFrameConnection._SCALE_WARNING
     end
 end

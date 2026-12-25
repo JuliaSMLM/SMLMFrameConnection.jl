@@ -24,10 +24,12 @@ Secondary output from `frameconnect()` containing track assignments and algorith
 - `n_preclusters::Int`: Number of preclusters formed
 - `calibration::Union{CalibrationResult, Nothing}`: Calibration diagnostics (nothing if disabled)
 - `gap_probabilities::Vector{Float64}`: Measured probability that the next localization of a
-                     blink comes 1, 2, …, `max_frame_gap` frames later
+                     blink comes 1, 2, …, `max_frame_gap` frames later (no
+                     entries beyond the length of the recording)
 - `uncertainty_scale::Float64`: How many times larger than reported the scatter of linked
-                     localizations is, at least 1. Links are decided with this scale; the
-                     uncertainties in the output change only with `calibration`
+                     localizations is, from 1 to 3, one number for the whole input. Links are
+                     decided with it; the uncertainties in the output change only with
+                     `calibration`
 
 # Rate Parameter Interpretation
 
@@ -71,6 +73,8 @@ struct FrameConnectInfo{T} <: AbstractSMLMInfo
 end
 
 # The fields before 0.3.6.
+FrameConnectInfo(connected::BasicSMLD{T}, args::Vararg{Any,13}) where {T} =
+    FrameConnectInfo{T}(connected, args...)
 FrameConnectInfo{T}(connected, n_input, n_tracks, n_combined, n_filtered, k_on, k_off, k_bleach,
                     p_miss, initial_density, elapsed_s, algorithm, n_preclusters,
                     calibration) where {T} =

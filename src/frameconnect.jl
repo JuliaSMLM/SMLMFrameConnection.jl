@@ -20,7 +20,8 @@ passes, and decide the links (`info.gap_probabilities`, `info.uncertainty_scale`
 photophysics rates in `info` are fitted for information; the links do not use them.
 
 Warns when linked localizations scatter 1.3 times or more what their uncertainties allow:
-the uncertainties are too small, the sample shakes, or the molecules move.
+the uncertainties are too small, the sample shakes, the molecules move, or neighboring
+molecules are linked to each other. No warning does not mean that the molecules stay in place.
 
 # Arguments
 - `smld::BasicSMLD`: 2D localizations to connect, in any order. Positions must be
@@ -33,9 +34,8 @@ the uncertainties are too small, the sample shakes, or the molecules move.
 - `config::FrameConnectConfig`: Configuration parameters (optional, can use kwargs instead)
 
 # Keyword Arguments (equivalent to FrameConnectConfig fields)
-- `n_density_neighbors::Int=2`: Number of nearest preclusters used for local density
-                             estimates, over at least 10 localization errors
-                             (see `estimatedensities`)
+- `n_density_neighbors::Int=2`: Number of neighbors, at least, from which the local density
+                             of blinks is estimated, over at least 10 localization errors
 - `max_sigma_dist::Float64=5.0`: Multiplier of localization errors that defines a
                             pre-clustering distance threshold (see `precluster`)
 - `max_frame_gap::Int=5`: Maximum number of frames from one localization of a blink to the
@@ -45,8 +45,10 @@ the uncertainties are too small, the sample shakes, or the molecules move.
 - `track_length::Union{Tuple{Float64,Float64},Nothing}=nothing`: Inclusive `(min, max)`
                    range on localizations per track; tracks outside it are dropped. `nothing`
                    is a no-op. `(2.0, Inf)` removes single-frame blinks; `(2.0, 50.0)` also
-                   drops over-long tracks (fiducials, sticky strands). The number dropped is
-                   reported as `info.n_filtered` (see [`combinelocalizations`](@ref)).
+                   drops over-long tracks (beads, sticky strands), but not a bead that shakes by
+                   more than about 3 times its reported uncertainty: that is many short tracks.
+                   Remove such beads by their photon count before. The number dropped is reported
+                   as `info.n_filtered` (see [`combinelocalizations`](@ref)).
 
 # Returns
 A tuple `(combined, info)`:
@@ -219,8 +221,8 @@ function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T
     return (smld_combined, info)
 end
 
-# From this scale on frameconnect warns. Still molecules whose uncertainties are right give 1.0
-# in simulations, also in crowded clusters; molecules that move at all give more than 1.7.
+# From this scale on frameconnect warns. Still emitters whose uncertainties are right gave at
+# most 1.2 in simulations with 100 links or more, also in crowded clusters.
 const _SCALE_WARNING = 1.3
 
 # The text of the warning, or "".
@@ -228,8 +230,9 @@ function _scale_warning(scale)
     scale >= _SCALE_WARNING || return ""
     times = scale >= _SCALE_MAX ? "at least 3" : string(round(scale, digits = 1))
     return "Linked localizations scatter $times times as far as their reported uncertainties " *
-           "allow. The uncertainties are too small, the sample shakes, or the molecules move. " *
-           "The links allow for it, but the uncertainties of the combined localizations do so " *
-           "only with a calibration. Frame connection is for molecules that stay in place: it " *
-           "splits the path of a moving molecule into tracks and averages each into one position"
+           "allow. The uncertainties are too small, the sample shakes, the molecules move, or " *
+           "neighboring molecules are linked to each other. The links allow for scatter up to 3 " *
+           "times, the uncertainties of the combined localizations only with a calibration. " *
+           "Frame connection is for molecules that stay in place: it splits the path of a " *
+           "moving molecule into tracks or averages it into one position"
 end
