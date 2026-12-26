@@ -20,7 +20,7 @@ Realistic dSTORM benchmark configuration:
 - Density: 30/μm² (~20,000 emitters per dataset)
 - Framerate: 50 Hz (typical dSTORM)
 - Blinking: k_off=3 Hz, k_on=0.02 Hz → 0.66% duty cycle
-- Expected: ~66k localizations per dataset (density × area × frames × duty_cycle)
+- Expected: about 650,000 localizations per dataset (density × area × frames × duty_cycle), less those missed
 =#
 
 """
@@ -47,7 +47,7 @@ function generate_dataset(dataset_id::Int;
     params = StaticSMLMConfig(
         density = density,
         σ_psf = σ_psf,
-        minphotons = 100,
+        minphotons = 50,       # a frame lit in full has 100
         nframes = n_frames,
         framerate = framerate,
         ndatasets = 1

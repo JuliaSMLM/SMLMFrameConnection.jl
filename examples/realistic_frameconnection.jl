@@ -51,7 +51,7 @@ function main()
     params = StaticSMLMConfig(
         density = 20.0,       # Emitters per μm² (realistic dSTORM)
         σ_psf = 0.13,         # PSF width (μm) → precision = σ_psf/√photons
-        minphotons = 100,     # Detection threshold
+        minphotons = 50,      # Detection threshold (a full frame has 100)
         nframes = 1000,       # Number of acquisition frames
         framerate = 50.0,     # Acquisition rate (Hz)
         ndatasets = 1
@@ -144,47 +144,29 @@ function main()
     @printf("  Reduction ratio:      %.1fx\n", info.n_input / info.n_combined)
 
     # =========================================================================
-    # 6. Compare estimated vs true parameters
+    # 6. Precision improvement
     # =========================================================================
-    println("\n6. Parameter Estimation")
-    println("-" ^ 70)
-
-    # True per-frame rates (convert from Hz to per-frame at framerate)
-    dt = 1.0 / params.framerate
-    true_k_off_pf = 1 - exp(-3.0 * dt)    # k_off=3 Hz
-    true_k_on_pf = 1 - exp(-0.03 * dt)    # k_on=0.03 Hz
-
-    println("  Parameter    True (Hz)    Estimated (/frame)    True (/frame)")
-    println("  " * "-" ^ 60)
-    @printf("  k_on         %.2f         %.4f                %.6f\n",
-            0.03, info.k_on, true_k_on_pf)
-    @printf("  k_off        %.2f         %.4f                %.4f\n",
-            3.0, info.k_off, true_k_off_pf)
-    @printf("  k_bleach     N/A          %.5f                N/A (2-state model)\n",
-            info.k_bleach)
-    @printf("  p_miss       -            %.4f                -\n", info.p_miss)
-
-    # =========================================================================
-    # 7. Precision improvement
-    # =========================================================================
-    println("\n7. Precision Improvement")
+    println("\n6. Precision Improvement")
     println("-" ^ 70)
 
     input_σ = mean([e.σ_x for e in smld_input.emitters])
     combined_σ = mean([e.σ_x for e in combined.emitters])
     avg_locs_per_track = info.n_input / info.n_tracks
-    theoretical_improvement = sqrt(avg_locs_per_track)
+    # The mean uncertainty of tracks of n equally precise localizations falls by the mean of 1/√n.
+    lengths = zeros(Int, info.n_tracks)
+    foreach(e -> lengths[e.track_id] += 1, info.connected.emitters)
+    theoretical_improvement = 1 / mean(1 ./ sqrt.(lengths))
 
     @printf("  Mean input σ:         %.1f nm\n", input_σ * 1000)
     @printf("  Mean combined σ:      %.1f nm\n", combined_σ * 1000)
     @printf("  Actual improvement:   %.2fx\n", input_σ / combined_σ)
-    @printf("  Theoretical (√N):     %.2fx (N=%.1f locs/track)\n",
+    @printf("  Expected (1/⟨1/√N⟩):  %.2fx (N=%.1f locs/track on average)\n",
             theoretical_improvement, avg_locs_per_track)
 
     # =========================================================================
-    # 8. Comparison with ground truth (ideal frame connection)
+    # 7. Comparison with ground truth (ideal frame connection)
     # =========================================================================
-    println("\n8. Ground Truth Comparison")
+    println("\n7. Ground Truth Comparison")
     println("-" ^ 70)
 
     # Use original smld_noisy which has true track_id from simulation

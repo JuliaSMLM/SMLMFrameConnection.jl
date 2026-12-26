@@ -60,10 +60,7 @@ end
             @testset "$k" begin
                 @test info.n_combined == ref_info.n_combined
                 @test info.n_preclusters == ref_info.n_preclusters
-                @test info.k_on == ref_info.k_on
-                @test info.k_off == ref_info.k_off
-                @test info.k_bleach == ref_info.k_bleach
-                @test info.p_miss == ref_info.p_miss
+                @test info.gap_probabilities == ref_info.gap_probabilities
                 # info.connected keeps the caller's order: map back to native order.
                 tracks = zeros(Int, n)
                 tracks[p] = [e.track_id for e in info.connected.emitters]
@@ -114,7 +111,7 @@ end
             make_emitter(1.075, 5.0, 3; σ_pos = σ),  # C
         ]
         smld = make_test_smld(emitters; n_frames = 3)
-        pre = SMLMFrameConnection.precluster(smld, SMLMFrameConnection.ParamStruct())
+        pre = SMLMFrameConnection.precluster(smld)
         ids = [e.track_id for e in pre.emitters]
         @test ids[2] == ids[4]          # B1 and B2 (0.02 um apart, adjacent frames)
         @test length(unique(ids)) == 1

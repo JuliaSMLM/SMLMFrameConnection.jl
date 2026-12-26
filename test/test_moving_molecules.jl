@@ -5,9 +5,9 @@ using Random
 using SMLMSim
 using Statistics
 
-# Frame connection is for molecules that stay in place. Before 0.3.6 molecules that move
-# came out as thousands of one-frame tracks and a calibration with k of about 2.5, both
-# without a warning.
+# Frame connection is for molecules that stay in place. Before 0.4.0 molecules that move
+# came out as thousands of one-frame tracks, without a warning. Linked localizations of such
+# molecules scatter farther than their uncertainties allow.
 @testset "Warning for molecules that move" begin
     # 40 molecules, each seen in every one of `nframes` frames at 50 frames per second, that
     # diffuse with D (μm²/s). SMLMSim's apply_noise gives a precision of 4 to 10 nm, which is
@@ -41,64 +41,39 @@ using Statistics
     single(info) = mean(==(1), [count(==(t), [e.track_id for e in info.connected.emitters])
                                 for t in 1:info.n_tracks])
     config = FrameConnectConfig(calibration = CalibrationConfig())
+    still(smld, config...) = @test_logs min_level = Base.CoreLogging.Warn frameconnect(smld, config...)[2]
 
-    @testset "diffusing molecules" begin
-        smld = diffusing(0.15)
-        _, info = @test_logs (:warn, r"molecules may be moving") match_mode = :any begin
-            frameconnect(smld, config)
-        end
-        @test info.n_tracks > 1000          # for 40 molecules
-        @test single(info) > 0.5
-        @test info.calibration.calibration_applied
-        @test info.calibration.k_scale > 2
-        @test occursin("molecules may be moving", info.calibration.warning)
-    end
-
-    @testset "diffusing molecules, linked over longer distances" begin
-        # Fewer and longer tracks, but the steps are still larger than the uncertainties: k
-        # is above 3, where the number of one-frame tracks does not matter.
-        wide = FrameConnectConfig(max_sigma_dist = 30.0, calibration = CalibrationConfig())
-        _, info = @test_logs (:warn, r"molecules may be moving") match_mode = :any begin
-            frameconnect(diffusing(0.3; nframes = 60), wide)
-        end
-        @test info.calibration.k_scale > 3
-        @test occursin("molecules may be moving", info.calibration.warning)
+    @testset "diffusing molecules, D = $D μm²/s" for D in (0.005, 0.15)
+        # The slow ones stay in one track each, the fast ones come out as many tracks.
+        smld = diffusing(D)
+        _, info = @test_logs (:warn, r"the molecules move") match_mode = :any frameconnect(smld)
+        @test info.uncertainty_scale > 1.5
+        @test D < 0.01 ? info.n_tracks < 60 : info.n_tracks > 1000     # 40 molecules
+        # Also in the calibration's own warning, which other programs print.
+        _, info = @test_logs (:warn,) match_mode = :any frameconnect(smld, config)
+        @test occursin("the molecules move", info.calibration.warning)
     end
 
     # No warning is logged in any of these.
     @testset "the same molecules held still" begin
-        smld = diffusing(0.0)
-        _, info = @test_logs min_level = Base.CoreLogging.Warn frameconnect(smld, config)
+        info = still(diffusing(0.0), config)
         @test info.n_tracks == 40
-        @test !occursin("moving", info.calibration.warning)
+        @test info.uncertainty_scale < 1.05
+        @test info.calibration.warning == ""
     end
-    @testset "immobile molecules with one-frame blinks, reported precision true / $k" for k in (1.0, 1.4)
-        smld = blinking(k)
-        _, info = @test_logs min_level = Base.CoreLogging.Warn frameconnect(smld, config)
+    @testset "immobile molecules with one-frame blinks" begin
+        info = still(blinking(1.0), config)
         @test single(info) > 0.5
+        @test info.uncertainty_scale < 1.05
         @test info.calibration.calibration_applied
-        @test abs(info.calibration.k_scale - k) < 0.2
-        @test !occursin("moving", info.calibration.warning)
+        @test abs(info.calibration.k_scale - 1) < 0.1
     end
-
     @testset "clusters with blinks much shorter than a frame" begin
-        # Most links join two neighbors of a cluster, and k comes out near 1.8 although the
+        # Links between neighbors of a cluster gave a calibration of k near 1.3 although the
         # reported precision is right.
-        smld = blinking(1.0; on = 0.05, k_on = 2.0, photons = 6e5, pixels = 64)
-        _, info = @test_logs min_level = Base.CoreLogging.Warn frameconnect(smld, config)
-        @test single(info) > 0.5
-        @test 1.6 < info.calibration.k_scale < 2
-        @test !occursin("moving", info.calibration.warning)
-    end
-
-    @testset "the limits" begin
-        f = SMLMFrameConnection._moving_warning
-        @test occursin("scales the reported uncertainties by 2.5, and 67% of the tracks",
-                       f(2.5, [1, 1, 3]))
-        @test f(2.5, [1, 1, 3, 3]) == ""    # half, not more
-        @test f(1.9, [1, 1, 3]) == ""
-        @test f(2.0, [1, 1, 3]) != ""
-        @test f(2.9, [1, 3, 3]) == ""
-        @test f(3.0, [1, 3, 3]) != ""
+        info = still(blinking(1.0; on = 0.05, k_on = 2.0, photons = 6e5, pixels = 64), config)
+        @test info.uncertainty_scale < 1.05
+        @test info.calibration.calibration_applied
+        @test abs(info.calibration.k_scale - 1) < 0.05
     end
 end

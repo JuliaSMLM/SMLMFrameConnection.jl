@@ -57,10 +57,11 @@ down and `sigma_motion_nm` up: by about 1.5–2% and 1 nm at 1,000 pairs, 0.5% a
 - `A_sigma::Float64`: Standard error of A
 - `B_sigma::Float64`: Standard error of B
 - `r_squared::Float64`: Weighted R² of the bin means about the fitted line (a diagnostic; no rule uses it)
-- `mean_chi2::Float64`: Mean chi² (full pair covariance, uncalibrated CRLB) across all frame-to-frame pairs used
+- `mean_chi2::Float64`: Mean chi² (full pair covariance, uncalibrated CRLB) of all frame-to-frame pairs
+  collected, before the fit's cut
 - `n_pairs::Int`: Number of frame-to-frame pairs used in the final fit (kept by its chi² cut). On a
   fallback, the same count for the last fit attempted, or all pairs when there were fewer than 100
-- `n_tracks_used::Int`: Number of tracks contributing pairs
+- `n_tracks_used::Int`: Number of tracks with such pairs, before the cut
 - `n_tracks_filtered::Int`: Always 0 (the deprecated track filter is ignored)
 - `bin_centers::Vector{Float64}`: Bin centers (mean CRLB variance of the bin's pairs) for diagnostic plots.
   Bins hold about equal numbers of the free fit's pairs: at most 20 bins, of at least 10 pairs
@@ -69,9 +70,12 @@ down and `sigma_motion_nm` up: by about 1.5–2% and 1 nm at 1,000 pairs, 0.5% a
 - `frame_shifts::Dict{Int, Vector{NTuple{2,Float64}}}`: Per-dataset (dx,dy) shifts for jitter plots
 - `calibration_applied::Bool`: Whether calibration was actually applied (false on fallback)
 - `warning::String`: Why calibration fell back (too few pairs, reported uncertainties
-  that do not vary, or motion and CRLB scale not separable), or, on an applied calibration, that the fit did not converge
-  or that the molecules may be moving (`k_scale` of 2 or more while more than half of the tracks hold one
-  localization, or of 3 or more; also logged). Empty if OK
+  that do not vary, or motion and CRLB scale not separable), or, on an applied calibration, that
+  the fit did not converge, that `max_sigma_dist` kept too many of the longest steps from being
+  linked (raise it), or that the most precise localizations decide the fit (on a sample that shakes,
+  remove beads before frame connection);
+  and `frameconnect`'s own warning that linked localizations scatter more than their uncertainties
+  allow (`uncertainty_scale` of 1.3 or more, see [`FrameConnectInfo`](@ref)). Empty if OK
 - `A_applied::Float64`: Intercept applied, in μm² (≥ 0): the free fit's, or a refit with a
   bound held (A ≥ 0; B ≥ 1 with `clamp_k_to_one`). 0 on fallback
 - `B_applied::Float64`: Slope applied (k², > 0, ≥ 1 with the clamp). 1 on fallback
@@ -117,12 +121,12 @@ end
 Configuration parameters for frame connection algorithm.
 
 # Fields
-- `n_density_neighbors::Int=2`: Number of nearest preclusters used for local density
-                             estimates (see `estimatedensities`)
+- `n_density_neighbors::Int=2`: Number of neighbors, at least, from which the local density
+                             of blinks is estimated, over at least 10 localization errors
 - `max_sigma_dist::Float64=5.0`: Multiplier of localization errors that defines a
                             pre-clustering distance threshold (see `precluster`)
-- `max_frame_gap::Int=5`: Maximum frame gap between temporally adjacent localizations
-                        in a precluster (see `precluster`)
+- `max_frame_gap::Int=5`: Maximum number of frames from one localization of a blink to the
+                        next
 - `max_neighbors::Int=2`: Maximum number of nearest-neighbors inspected for precluster
                    membership (see `precluster`)
 - `track_length::Union{Tuple{Float64,Float64}, Nothing}=nothing`: Inclusive `(min, max)`
@@ -130,9 +134,11 @@ Configuration parameters for frame connection algorithm.
                    as a combined localization (`lo <= nperID <= hi`). Counts localizations
                    sharing a `track_id`, not temporal frame-span. `nothing` (default) disables
                    filtering. Use `(2.0, Inf)` to drop single-frame blinks, or `(2.0, 50.0)`
-                   to also drop over-long tracks (e.g. fiducials, sticky docking strands in
-                   dense DNA-PAINT). Mirrors the `(min, max)` filter idiom used elsewhere in
-                   the ecosystem. See `combinelocalizations`.
+                   to also drop over-long tracks (e.g. fiducial beads, sticky docking
+                   strands in dense DNA-PAINT). A bead that shakes by more than about 3 times
+                   its reported uncertainty is many short tracks: remove it by its photon count
+                   before. Mirrors the `(min, max)` filter idiom used elsewhere in the
+                   ecosystem. See `combinelocalizations`.
 - `calibration::Union{CalibrationConfig, Nothing}=nothing`: Optional uncertainty calibration
 
 # Example
@@ -153,47 +159,6 @@ Base.@kwdef struct FrameConnectConfig <: AbstractSMLMConfig
     track_length::Union{Tuple{Float64,Float64}, Nothing} = nothing
     calibration::Union{CalibrationConfig, Nothing} = nothing
 end
-
-"""
-    ParamStruct(initial_density::Vector{Float64},
-        k_on::Float64, k_off::Float64, k_bleach::Float64, p_miss::Float64,
-        max_sigma_dist::Float64, max_frame_gap::Int, n_density_neighbors::Int)
-
-Structure of parameters needed for frame-connection.
-
-# Fields
-- `initial_density`: Density of emitters at the start of the experiment.
-                    (see estimatedensities()) (emitters/μm²)
-- `n_density_neighbors`: Number of nearest preclusters used for local density 
-                      estimates. (default = 2)(see estimatedensities())
-- `k_on`: Rate at which dark emitters convert to the visible state (1/frame).
-- `k_off`: Rate at which visible emitters convert to the reversible dark state (1/frame).
-- `k_bleach`: Rate at which visible emitters are irreversibly photobleached (1/frame).
-- `p_miss`: Probability of missing a localization of a visible emitter.
-- `max_sigma_dist`: Multiplier of localization errors that defines a pre-clustering
-               distance threshold. (default = 5)(see precluster())(unitless)
-- `max_frame_gap`: Maximum frame gap between temporally adjacent localizations in
-                 a precluster. (default = 5)(see precluster())(frames)
-- `max_neighbors`: Maximum number of nearest-neighbors inspected for precluster
-            membership.  Ideally, this would be set to inf, but that's not
-            feasible for most data. (default = 2)(see precluster())
-
-Note: k_on, k_off, and k_bleach are transition rates, not duty cycle fractions.
-The duty cycle (fraction of time in ON state) is k_on/(k_on + k_off). For typical
-dSTORM, k_on << k_off gives low duty cycle (mostly dark, brief blinks).
-"""
-mutable struct ParamStruct
-    initial_density::Vector{Float64}
-    n_density_neighbors::Int
-    k_on::Float64
-    k_off::Float64
-    k_bleach::Float64
-    p_miss::Float64
-    max_sigma_dist::Float64
-    max_frame_gap::Int
-    max_neighbors::Int
-end
-ParamStruct() = ParamStruct([], 2, 0.0, 0.0, 0.0, 0.0, 5.0, 5, 2)
 
 # Total order over every field of a localization, used to sort before the pipeline:
 # localizations that tie on (dataset, frame, x, y) are ordered by their other fields,
@@ -323,6 +288,19 @@ function _check_2d(smld::BasicSMLD, fname::AbstractString)
             "z and σ_z. Pass 2D localizations (for example Emitter2DFit)."))
     end
     return nothing
+end
+
+# A fit that measured nothing, as fitters such as GaussMLE mark it.
+_failed_fit(e) = e.σ_x == Inf || e.σ_y == Inf
+
+# `smld` without its failed fits, which a warning counts.
+function _without_failed_fits(smld::BasicSMLD, fname::AbstractString)
+    keep = findall(!_failed_fit, smld.emitters)
+    n, left_out = length(smld.emitters), length(smld.emitters) - length(keep)
+    left_out == 0 && return smld
+    @warn "$fname: $left_out of $n localizations left out: their σ_x or σ_y is infinite, as a " *
+          "fitter marks a failed fit."
+    return BasicSMLD(smld.emitters[keep], smld.camera, smld.n_frames, smld.n_datasets, smld.metadata)
 end
 
 """
