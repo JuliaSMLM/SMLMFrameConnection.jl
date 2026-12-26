@@ -34,11 +34,19 @@ const _CAL_EQUAL_REL = 1e-12
 # result says so. In simulations with 2 to 7 nm of motion and precisions of 0.7 to 13 nm k was up
 # to 1.08 times too large below it and the motion term 3% too small; at 18%, 1.5 times and 14%.
 const _CAL_MAX_BEYOND = 0.05
-# From this distance of the bins from the fitted line on (rms, relative, what chance gives taken off)
-# the result says that the model does not hold. In simulations of a sample that shakes by 5 to 15 nm
-# a bead of 0.3 or 0.5 nm precision put them 6 to 18% off, with k 1.2 to 2.5 for 1 and nearly no
-# motion; without a bead, and with uncertainties 1 to 2.5 times too small, they were 0% off.
-const _CAL_MAX_OFF_LINE = 0.05
+# The result says that the model does not hold in two cases. First, the fit is made again without the
+# pairs that report less than this share of the variance of the median track (half its σ), such as
+# those of a bead, which weigh most: the slope then changes the scale by this much or more, and by 3
+# standard errors. In 336 simulations with 1 or 3 beads of 0.3 to 2 nm on a sample that shakes by 0
+# to 15 nm, 131 gave a scale 1.1 to 2.6 for 1. The fit without the beads gave 0.97 to 1.07, and this
+# check or the distance limit told of all but 8 of them, of 1.2 at most. It told of none of the 165
+# where the scale was right.
+const _CAL_PRECISE = 0.25
+const _CAL_MAX_SCALE_CHANGE = 0.05
+# Second, the bins lie this far from the fitted line (rms, relative, what chance gives taken off):
+# datasets with uncertainties wrong by factors 1.2 apart or more put them 9 to 17% off. The
+# uncertainties of real fits hold to a few percent only: 0 to 7%, where the scale is right.
+const _CAL_MAX_OFF_LINE = 0.1
 # The bins reported for diagnostic plots: at most _CAL_MAX_BINS, of at least _CAL_BIN_PAIRS.
 const _CAL_MAX_BINS = 20
 const _CAL_BIN_PAIRS = 10
@@ -171,6 +179,22 @@ function _off_line(bins, fit)
     return excess >= 2 * length(off2) ? sqrt(excess / sum(bins.counts)) : 0.0
 end
 
+# The scale of a free fit without the most precise pairs (see `_CAL_PRECISE`); NaN where there are none
+# or it agrees with the scale of the free fit `fit` of all pairs. `typical` is the reported variance of
+# the median track; the other arguments are those of `_iterate_calibration`.
+function _scale_without_precise(typical, fit, reported, observed, shares, columns...)
+    rest = reported .>= _CAL_PRECISE * typical
+    (all(rest) || count(rest) < _CAL_MIN_PAIRS) && return NaN
+    shares = [shares[i] && rest[i-1] for i in eachindex(rest) if rest[i]]
+    other, _, _ = _iterate_calibration(reported[rest], observed[rest], shares,
+                                       (c[rest] for c in columns)..., max(fit.A, 0.0), fit.B)
+    other isa String && return NaN
+    scale = sqrt(max(other.B, 0.0))
+    differs = abs(scale / sqrt(fit.B) - 1) >= _CAL_MAX_SCALE_CHANGE &&
+              abs(other.B - fit.B) >= 3 * other.B_sigma
+    return differs ? scale : NaN
+end
+
 # Iterate cut, truncation-corrected fit, and weights from (A, B) to a fixed
 # point; `fixA`/`fixB` as in `_pair_wls`. `dx`, `dy` are the pair differences, `vx`,
 # `vy`, `cxy` the sums of the pair's reported variances and covariances, `dS` the
@@ -233,8 +257,9 @@ many times the sum of their mean σ are hardly linked. Where the applied fit put
 or more beyond it (weighted as in the fit), as on a sample that shakes by more than the reported
 uncertainties, `warning` says so and asks for a larger limit: the longest distances are not in the
 fit, so the motion term comes out too small, and `k_scale` too large or too small. `warning` also
-says when the bins lie 5% or more off the fitted line, as where a few pairs of a bead decide it or
-where datasets have uncertainties that are wrong by different factors.
+says when the most precise localizations decide the fit (without them its scale differs by 5% or
+more), as those of a bead do on a sample that shakes, and when the bins lie 10% or more off the
+fitted line, as where datasets have uncertainties that are wrong by different factors.
 
 Falls back gracefully (returns `calibration_applied=false`, with the reason in `warning`)
 if fewer than 100 such pairs are available, the reported precisions are one
@@ -269,8 +294,8 @@ function analyze_calibration(smld::BasicSMLD{T,E}, config::CalibrationConfig;
     limit_vec = Float64[]   # distance up to which the pair could be linked
     leading_vec = Float64[]   # reported variance of the pair's first localization, mean of x and y
     shares_vec = Bool[]     # the pair shares a localization with the pair before it
+    first_pairs = Int[]     # the first pair of each track
     n_failed = 0            # pairs left out for a failed fit
-    n_tracks_used = 0
     frame_shifts = Dict{Int, Vector{NTuple{2,Float64}}}()
 
     for indices in values(track_map)
@@ -323,8 +348,10 @@ function analyze_calibration(smld::BasicSMLD{T,E}, config::CalibrationConfig;
             end
         end
 
-        length(dx_vec) > n_before && (n_tracks_used += 1)
+        length(dx_vec) > n_before && push!(first_pairs, n_before + 1)
     end
+
+    n_tracks_used = length(first_pairs)
 
     # The track filter is deprecated and ignored (see CalibrationConfig): it dropped tracks
     # by their chi² under the uncalibrated CRLB, which are the tracks that show k > 1, and
@@ -426,13 +453,18 @@ function analyze_calibration(smld::BasicSMLD{T,E}, config::CalibrationConfig;
     beyond = sum(@. exp(-(1e3 * limit_vec)^2 / 2predicted) / predicted^2) / sum(@. 1 / predicted^2)
     beyond >= _CAL_MAX_BEYOND &&
         push!(warnings, _limit_warning(max_sigma_dist, "k_scale and sigma_motion_nm can be off"))
+    signs = String[]
+    scale = _scale_without_precise(median(reported_all[first_pairs]), free, reported_all, observed_all,
+                                   shares_vec, leading_nm2, dx_nm, dy_nm, vx_nm2, vy_nm2, cxy_nm2, det_nm4)
+    isnan(scale) || push!(signs, "without the most precise localizations the fitted scale is " *
+                                 "$(round(scale, digits = 2)), not $(round(sqrt(free.B), digits = 2))")
     off_line = _off_line(bins, free)
-    off_line >= _CAL_MAX_OFF_LINE &&
-        push!(warnings, "The scatter does not grow with the reported variance as fitted (bins " *
-              "$(round(Int, 100 * off_line))% off the line), so k_scale and sigma_motion_nm can be " *
-              "off. On a sample that shakes, beads do this: remove them before frame " *
-              "connection. So do datasets whose uncertainties are wrong by different factors: " *
-              "connect them in separate calls")
+    off_line >= _CAL_MAX_OFF_LINE && push!(signs, "bins $(round(Int, 100 * off_line))% off the line")
+    isempty(signs) ||
+        push!(warnings, "The scatter does not grow with the reported variance as fitted (" *
+              join(signs, "; ") * "), so k_scale and sigma_motion_nm can be off. On a sample that " *
+              "shakes, beads do this: remove them before frame connection. So do datasets whose " *
+              "uncertainties are wrong by different factors: connect them in separate calls")
 
     # Reported fit: the free two-parameter fit (A, B, errors, R², bins), so the line
     # A + B·x goes through the stored bins. Converted from nm² to μm².

@@ -75,8 +75,31 @@ include("simulated_blinks.jl")
         for limit in (5.0, 10.0)
             text, info = message(shaking(short, 0.0075; bead = limit == 5 ? 0.0005 : 0.0003); on(max_sigma_dist = limit)...)
             @test info.calibration.k_scale > 1.3
-            @test occursin(r"bins \d+% off the line.*remove them before", text)
+            @test occursin(r"without the most precise localizations the fitted scale is \S+, not.*remove them before", text)
         end
+        # Long blinks of one precision: the line goes through them and the bead, so no bin is off it.
+        text, info = message(shaking(long, 0.0075; bead = 0.0003); on(max_sigma_dist = 10.0)...)
+        @test info.calibration.k_scale > 1.3
+        @test occursin("without the most precise localizations", text)
+    end
+
+    @testset "uncertainties right to a few percent, as from real fits" begin
+        # Fits report variances that are up to 10% off, more at the ends of their range. The scale is
+        # right all the same, so nothing is said.
+        Random.seed!(5)
+        em = Emitter2DFit{Float64}[]
+        for t in 1:8000
+            x, y, σ = 6 * rand(), 6 * rand(), 0.006 * exp(1.0 * rand())
+            r = σ / sqrt(1 + 0.24 * (2 * log(σ / 0.006) - 1)^2 - 0.08)   # reported
+            append!(em, [Emitter2DFit{Float64}(x + σ * randn(), y + σ * randn(), 500.0, 10.0, r, r, 0.0,
+                                               1.0, 1.0, f, 1, t, 0) for f in 1:5])
+        end
+        smld = BasicSMLD(em, short.camera, 5, 1, Dict{String,Any}())
+        result = SMLMFrameConnection.analyze_calibration(smld, CalibrationConfig(clamp_k_to_one = false))
+        bins = result.bin_observed ./ (result.A .+ result.B .* result.bin_centers) .- 1
+        @test 0.06 < sqrt(sum(abs2, bins) / length(bins)) < 0.09      # the case under test
+        @test 0.9 < result.k_scale < 1.1
+        @test isempty(result.warning)
     end
 
     @testset "datasets whose uncertainties are wrong by different factors" begin
@@ -87,7 +110,7 @@ include("simulated_blinks.jl")
                 for (d, smld) in ((1, short), (2, second)) for e in smld.emitters]
         text, info = message(BasicSMLD(both, short.camera, short.n_frames, 2, Dict{String,Any}()); on()...)
         @test info.calibration.sigma_motion_nm > 3
-        @test occursin(r"off the line.*datasets.*separate calls", text)
+        @test occursin(r"bins \d+% off the line.*datasets.*separate calls", text)
     end
 
     @testset "every recording with too many competing localizations is named, once" begin
