@@ -63,7 +63,7 @@ struct FrameConnectInfo{T} <: AbstractSMLMInfo
     n_tracks::Int                 # Number of tracks formed (pre length-filter)
     n_combined::Int               # Number of output localizations (post length-filter)
     n_filtered::Int               # Tracks dropped outside track_length range (0 if disabled)
-    k_off::Float64                # Rate at which a blink ends (1/frame)
+    k_off::Float64                # Rate at which a blink ends (1/frame), NaN if the tracks do not say
     k_off_sigma::Float64          # Its standard error
     p_miss::Float64               # Share of a blink's localizations that are missed
     p_miss_sigma::Float64         # Its standard error
@@ -75,6 +75,10 @@ struct FrameConnectInfo{T} <: AbstractSMLMInfo
     uncertainty_scale::Float64    # Scatter of linked localizations over the reported one (≥ 1)
 end
 ```
+
+`k_off` and `p_miss` are measured on all tracks, also on those that `track_length` drops: remove beads
+before. Dark times of about 20 frames or blinks of about a frame make `k_off` too low and `p_miss` too
+high; the docstring has the numbers.
 
 **Access track assignments:**
 ```julia
@@ -108,8 +112,17 @@ localization and field; `combinelocalizations` checks the same except the frame 
 `frameconnect` logs one message when linked localizations scatter 1.3 times or more what their
 uncertainties allow (`info.uncertainty_scale`): too small uncertainties, a sample that shakes,
 molecules that move, or neighbors linked to each other. It adds that a calibration was asked for
-and not applied, or that `max_sigma_dist` splits blinks or puts the calibration off; if the
-molecules stay in place, connect again with twice the limit.
+and not applied, or that `max_sigma_dist` splits blinks; if the molecules stay in place, connect
+again with twice the limit.
+
+With a calibration it warns, at any scatter, when the applied fit can be off: steps beyond
+`max_sigma_dist` (raise it), or data off the fitted line (remove beads; connect datasets whose
+uncertainties are wrong by different factors in separate calls). A calibration that was not
+applied while linked localizations scatter less than 1.3 times is told only in
+`info.calibration.warning`, so read `info.calibration.calibration_applied`.
+
+It also warns, before it starts, when more than 2,000 localizations in one place compete for links,
+which takes long and much memory.
 
 ## Calibration (optional)
 

@@ -23,8 +23,11 @@ tracks (`info.k_off`, `info.p_miss`).
 Warns when linked localizations scatter 1.3 times or more what their uncertainties allow:
 the uncertainties are too small, the sample shakes, the molecules move, or neighboring
 molecules are linked to each other. No warning does not mean that the molecules stay in place.
-The same message says when `max_sigma_dist` splits blinks or puts the calibration off, and when
-a calibration was asked for and not applied.
+The same message says when `max_sigma_dist` splits blinks and when a calibration that was asked
+for was not applied. With a calibration it warns, at any scatter, when the applied fit can be off:
+steps beyond `max_sigma_dist`, or data off the fitted line. A calibration that was not applied
+while linked localizations scatter less than 1.3 times is told only in
+`info.calibration.warning`.
 
 # Arguments
 - `smld::BasicSMLD`: 2D localizations to connect, in any order. Positions must be
@@ -232,7 +235,7 @@ function _scale_warning(scale, max_sigma_dist, calibration)
             "as far as their reported uncertainties allow. The uncertainties are too small, the " *
             "sample shakes, the molecules move, or neighboring molecules are linked to each other",
             "The links allow for scatter up to 3 times" *
-            (most ? "; beyond that, blinks are split and a calibration is off" : "")]
+            (most ? "; beyond that, blinks can be split and a calibration can be off" : "")]
     if calibration === nothing
         push!(text, "The uncertainties of the combined localizations are corrected only with a " *
                     "calibration")

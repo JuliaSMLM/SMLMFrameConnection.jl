@@ -233,7 +233,8 @@ many times the sum of their mean σ are hardly linked. Where the applied fit put
 or more beyond it (weighted as in the fit), as on a sample that shakes by more than the reported
 uncertainties, `warning` says so and asks for a larger limit: the longest distances are not in the
 fit, so the motion term comes out too small, and `k_scale` too large or too small. `warning` also
-says when the bins lie 5% or more off the fitted line, as where a few pairs of a bead decide it.
+says when the bins lie 5% or more off the fitted line, as where a few pairs of a bead decide it or
+where datasets have uncertainties that are wrong by different factors.
 
 Falls back gracefully (returns `calibration_applied=false`, with the reason in `warning`)
 if fewer than 100 such pairs are available, the reported precisions are one
@@ -429,8 +430,9 @@ function analyze_calibration(smld::BasicSMLD{T,E}, config::CalibrationConfig;
     off_line >= _CAL_MAX_OFF_LINE &&
         push!(warnings, "The scatter does not grow with the reported variance as fitted (bins " *
               "$(round(Int, 100 * off_line))% off the line), so k_scale and sigma_motion_nm can be " *
-              "off. A few very precise localizations, as of beads, on a sample that shakes do " *
-              "this: remove them before frame connection")
+              "off. On a sample that shakes, beads do this: remove them before frame " *
+              "connection. So do datasets whose uncertainties are wrong by different factors: " *
+              "connect them in separate calls")
 
     # Reported fit: the free two-parameter fit (A, B, errors, R², bins), so the line
     # A + B·x goes through the stored bins. Converted from nm² to μm².

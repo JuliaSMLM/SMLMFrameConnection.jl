@@ -23,7 +23,9 @@ missed less, count for more.
 Counted are the localizations that follow another one of their track within two frames and
 have two frames of the recording left. The first localization of a blink says something else:
 an emitter that lights up late in a frame is more likely to be lit in the next. An emitter
-that is dark for a single frame counts as lit and missed. `max_frame_gap` changes nothing from
+that is dark for a single frame counts as lit and missed: where a return within two frames is
+about as likely as a blink that lasts two more, as with blinks of a frame or less, `k_off` is far
+too low and `p_miss` far too high (numbers in [`FrameConnectInfo`](@ref)). `max_frame_gap` changes nothing from
 2 on; below 2 there is no second frame to compare with.
 
 The standard errors take the tracks as independent, not the localizations in a track, which

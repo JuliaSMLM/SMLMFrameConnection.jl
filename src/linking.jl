@@ -172,8 +172,9 @@ function linklocalizations(smld::BasicSMLD, config::FrameConnectConfig, nframes:
     gaps, logend = _gap_probabilities(d, pairs, link, maxgap)
     scale = _uncertainty_scale(d, pairs, link, lonechi2)
     lograte = _log_blink_rate(d, precluster, scale, config.n_density_neighbors)
+    warned = Ref(false)     # of a large assignment: once for each recording, not in every pass
     for pass in 1:_LINK_PASSES
-        newlink = _best_links(d, pairs, gaps, logend, scale, lograte)
+        newlink = _best_links(d, pairs, gaps, logend, scale, lograte, warned)
         changed = count(newlink .!= link)
         link = newlink
         # Settled: the same links again (in large data, all but 1 in 10,000).
@@ -359,7 +360,7 @@ function _by_value(v)
 end
 
 # The links with the largest total worth, as in `linklocalizations`.
-function _best_links(d::_LinkInput, pairs::_Pairs, gaps, logend, scale, lograte)
+function _best_links(d::_LinkInput, pairs::_Pairs, gaps, logend, scale, lograte, warned)
     n = length(d.x)
     link = zeros(Int, n)
     loggaps = log.(gaps)
@@ -391,7 +392,7 @@ function _best_links(d::_LinkInput, pairs::_Pairs, gaps, logend, scale, lograte)
             p = worthwhile[order[a]]
             link[pairs.from[p]] = p
         else
-            _choose!(link, pairs, worthwhile[order[a:b]], worth[order[a:b]])
+            _choose!(link, pairs, worthwhile[order[a:b]], worth[order[a:b]], warned)
         end
         a = b + 1
     end
@@ -425,11 +426,14 @@ function _cut_bridges!(link, d::_LinkInput, pairs::_Pairs, scale)
 end
 
 # Of links that compete, choose those with the largest total worth.
-function _choose!(link, pairs::_Pairs, competing, worth)
+function _choose!(link, pairs::_Pairs, competing, worth, warned)
     from = unique(pairs.from[p] for p in competing)
     to = unique(pairs.to[p] for p in competing)
     size_ = max(length(from), length(to))
-    size_ > _LARGE_ASSIGNMENT && _warn_large_assignment(size_)
+    if size_ > _LARGE_ASSIGNMENT && !warned[]
+        warned[] = true
+        _warn_large_assignment(size_)
+    end
     row = Dict(i => k for (k, i) in enumerate(from))
     column = Dict(j => k for (k, j) in enumerate(to))
     cost, pair = zeros(size_, size_), zeros(Int, size_, size_)
@@ -473,6 +477,6 @@ function _warn_large_assignment(n)
     @warn "frameconnect: $n localizations in one place compete for links. The time for " *
           "this grows as the cube of their number and the memory as the square " *
           "($(round(16e-9 * n^2, sigdigits = 2)) GB here). Remove beads before frame " *
-          "connection; among molecules a smaller max_sigma_dist or max_frame_gap helps." maxlog = 1
+          "connection; among molecules a smaller max_sigma_dist or max_frame_gap helps."
     return nothing
 end

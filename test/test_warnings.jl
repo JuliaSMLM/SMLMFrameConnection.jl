@@ -56,6 +56,7 @@ include("simulated_blinks.jl")
         @test split_and_merged(smld, info)[1] > 0.1
         text, info = message(smld; max_sigma_dist = 10.0)
         @test !occursin("max_sigma_dist", text)
+        @test !occursin("blinks are split", text)
         @test split_and_merged(smld, info)[1] < 0.01
     end
 
@@ -76,5 +77,30 @@ include("simulated_blinks.jl")
             @test info.calibration.k_scale > 1.3
             @test occursin(r"bins \d+% off the line.*remove them before", text)
         end
+    end
+
+    @testset "datasets whose uncertainties are wrong by different factors" begin
+        # No bead and no shaking; the second dataset reports its uncertainties 2 times too small.
+        second = toosmall(blinking(lit = 0.3, on = 5.0, off = 1000.0, frames = 1000, pixels = 60, seed = 2), 2)
+        both = [Emitter2DFit{Float64}(e.x, e.y, e.photons, e.bg, e.σ_x, e.σ_y, e.σ_xy, 1.0, 1.0,
+                                      e.frame, d, e.track_id, 0)
+                for (d, smld) in ((1, short), (2, second)) for e in smld.emitters]
+        text, info = message(BasicSMLD(both, short.camera, short.n_frames, 2, Dict{String,Any}()); on()...)
+        @test info.calibration.sigma_motion_nm > 3
+        @test occursin(r"off the line.*datasets.*separate calls", text)
+    end
+
+    @testset "every recording with too many competing localizations is named, once" begin
+        # One place lit in 2,100 frames: with two gaps allowed all of them compete.
+        Random.seed!(3)
+        place = BasicSMLD([Emitter2DFit{Float64}(2 + 0.01 * randn(), 2 + 0.01 * randn(), 500.0, 10.0,
+            0.01, 0.01, 0.0, 1.0, 1.0, f, 1, 0, 0) for f in 1:2100], short.camera, 2100, 1, Dict{String,Any}())
+        # One logger for both calls: a limit per session silenced the second recording.
+        logger = Test.TestLogger(min_level = Base.CoreLogging.Warn, respect_maxlog = true)
+        Base.CoreLogging.with_logger(logger) do
+            frameconnect(place; max_frame_gap = 2)
+            frameconnect(place; max_frame_gap = 2)
+        end
+        @test count(l -> occursin("compete for links", l.message), logger.logs) == 2
     end
 end

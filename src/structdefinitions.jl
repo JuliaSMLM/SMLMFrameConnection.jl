@@ -70,9 +70,11 @@ down and `sigma_motion_nm` up: by about 1.5–2% and 1 nm at 1,000 pairs, 0.5% a
 - `frame_shifts::Dict{Int, Vector{NTuple{2,Float64}}}`: Per-dataset (dx,dy) shifts for jitter plots
 - `calibration_applied::Bool`: Whether calibration was actually applied (false on fallback)
 - `warning::String`: Why calibration fell back (too few pairs, reported uncertainties
-  that do not vary, or motion and CRLB scale not separable), or, on an applied calibration, that the fit did not converge
-  that `max_sigma_dist` kept too many of the longest steps from being linked (raise it), or that the
-  bins lie off the fitted line (on a sample that shakes, remove beads before frame connection);
+  that do not vary, or motion and CRLB scale not separable), or, on an applied calibration, that
+  the fit did not converge, that `max_sigma_dist` kept too many of the longest steps from being
+  linked (raise it), or that the bins lie off the fitted line (on a sample that shakes, remove beads
+  before frame connection; connect datasets whose uncertainties are wrong by different factors in
+  separate calls);
   and `frameconnect`'s own warning that linked localizations scatter more than their uncertainties
   allow (`uncertainty_scale` of 1.3 or more, see [`FrameConnectInfo`](@ref)). Empty if OK
 - `A_applied::Float64`: Intercept applied, in μm² (≥ 0): the free fit's, or a refit with a

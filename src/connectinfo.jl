@@ -44,11 +44,18 @@ Secondary output from `frameconnect()` containing track assignments and algorith
 Both come from how often a localization has another one in its track one and two frames later. They
 do not depend on `max_frame_gap` from 2 on, are `NaN` below 2 and where the tracks hold no answer,
 and take misses as independent from frame to frame. An emitter that is dark for a single frame
-counts as lit and missed, so `k_off` comes out low where dark times are short: by 2 to 7% in
-simulations of blinks of 2 to 5 frames with dark times of 50 frames, by 13 to 17% with 20 frames.
-In clusters where the blinks of neighbors are linked to each other it is low too. All localizations
-count the same, so a bead weighs as much as the many blinks that fill the same number of frames:
-remove beads first.
+counts as lit and missed, so `k_off` comes out low and `p_miss` high where dark times are short:
+`k_off` by 2 to 7% in simulations of blinks of 2 to 5 frames with dark times of 50 frames, by 13 to
+17% with 20 frames. The shorter the blinks, the longer the dark times must be. With nothing missed,
+blinks of 1 frame gave 0.7 times the true `k_off` and a `p_miss` of 0.13 with dark times of 20
+frames, and the true values from 300 frames on; blinks of 0.3 frames gave 0.3 times and 0.7 with 20
+frames, and still 0.8 times and 0.4 with 1,000. The standard errors do not include this. In clusters
+where the blinks of neighbors are linked to each other `k_off` is low too, by up to 40% in
+simulations of 8 molecules on a ring of 30 nm.
+
+All localizations count the same, so a bead weighs as much as the many blinks that fill the same
+number of frames: remove beads first. `track_length` does not do that: the rates are measured on
+all tracks, also on those it drops.
 
 How often dark emitters return, how many bleach, and how many emitters there are is not reported.
 Single blinks do not say it without assumptions about the emitters, such as that each one blinks

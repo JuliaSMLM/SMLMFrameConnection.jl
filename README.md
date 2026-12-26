@@ -41,7 +41,7 @@ For complete SMLM workflows (detection + fitting + frame-connection + rendering)
 | `max_frame_gap` | 5 | Maximum number of frames from one localization of a blink to the next |
 | `max_neighbors` | 2 | Maximum nearest-neighbors for precluster membership |
 | `track_length` | `nothing` | Inclusive `(min, max)` range on localizations per track; tracks outside it are dropped (`nothing` disables). `info.n_filtered` reports the count dropped |
-| `calibration` | `nothing` | `CalibrationConfig()` fits the CRLB scale `k` and a motion term `σ_motion` from consecutive localizations in tracks and applies `Σ = σ_motion² I + k² Σ_CRLB` before combining; results in `info.calibration`. It warns when `max_sigma_dist` keeps the longest distances out of the tracks, as where the sample shakes by more than the uncertainties: raise it then. On a sample that shakes, remove beads first: a few very precise localizations decide the fit, and it warns when the data then lie off the fitted line |
+| `calibration` | `nothing` | `CalibrationConfig()` fits the CRLB scale `k` and a motion term `σ_motion` from consecutive localizations in tracks and applies `Σ = σ_motion² I + k² Σ_CRLB` before combining; results in `info.calibration`. It warns when `max_sigma_dist` keeps the longest distances out of the tracks, as where the sample shakes by more than the uncertainties: raise it then. On a sample that shakes, remove beads first: a few very precise localizations decide the fit, and it warns when the data then lie off the fitted line. Datasets whose uncertainties are wrong by different factors do the same: connect them in separate calls |
 
 **Input:** `Emitter2DFit` localizations (2D only) with finite `x`, `y`; finite `σ_x`, `σ_y` > 0; a positive-definite covariance (`|σ_xy| < σ_x σ_y`); for `frameconnect`, `frame` ≥ 1 and `n_frames` ≥ the largest frame (or 0). Other input is refused with an `ArgumentError`. Input order does not matter.
 
@@ -69,10 +69,12 @@ config = FrameConnectConfig(max_frame_gap=10, max_sigma_dist=3.0)
 | `info.n_input` | Number of input localizations |
 | `info.n_tracks` | Number of tracks formed |
 | `info.n_combined` | Number of output localizations |
-| `info.k_off`, `info.k_off_sigma` | Rate at which a blink ends, dark or bleached (1/frame), measured on the tracks, and its standard error; remove beads first |
-| `info.p_miss`, `info.p_miss_sigma` | Share of the localizations of a blink that are missed, measured on the tracks, and its standard error |
+| `info.n_filtered` | Number of tracks that `track_length` dropped |
+| `info.k_off`, `info.k_off_sigma` | Rate at which a blink ends, dark or bleached (1/frame), measured on the tracks, and its standard error. Remove beads before frame connection: tracks that `track_length` drops count too. Low where dark times are short, far too low for blinks of a frame or less (numbers in the docstring of `FrameConnectInfo`). `NaN` where the tracks hold no answer, as with `max_frame_gap` below 2 |
+| `info.p_miss`, `info.p_miss_sigma` | Share of the localizations of a blink that are missed, measured on the tracks, and its standard error; high or `NaN` where `k_off` is low or `NaN` |
 | `info.gap_probabilities` | Share of the localizations whose blink goes on 1, 2, … `max_frame_gap` frames later, counted on the tracks |
 | `info.uncertainty_scale` | How many times farther than their reported uncertainties allow linked localizations scatter (at least 1) |
+| `info.calibration` | Result of the calibration: `k_scale`, `sigma_motion_nm`, `calibration_applied`, `warning` and the fit; `nothing` without `calibration` |
 | `info.elapsed_s` | Wall time (seconds) |
 | `info.algorithm` | Algorithm used (`:lap`) |
 | `info.n_preclusters` | Number of preclusters formed |
