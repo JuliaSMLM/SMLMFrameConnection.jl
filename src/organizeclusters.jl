@@ -22,10 +22,10 @@ function organizeclusters(smld::BasicSMLD{T,E}) where {T, E<:SMLMData.AbstractEm
     framenum = [e.frame for e in emitters]
     datasetnum = [e.dataset for e in emitters]
 
-    # Sort by connectID, then frame (the cost matrix links a row only to later rows).
+    # Sort by connectID, then frame.
     # Column layout: 1:x 2:y 3:σ_x 4:σ_y 5:σ_xy 6:frame 7:dataset 8:connectID
-    # The matrices are Float64 so the integer columns (frame, connectID, and the input
-    # index in column 9) stay exact: Float32 holds integers exactly only up to 2^24.
+    # The matrices are Float64 so the integer columns (frame, dataset, connectID) stay
+    # exact: Float32 holds integers exactly only up to 2^24.
     sortindices = sortperm(collect(zip(connectID, framenum)))
     combineddata = Float64[x y σ_x σ_y σ_xy framenum datasetnum connectID]
     combineddata = combineddata[sortindices, :]
@@ -40,7 +40,7 @@ function organizeclusters(smld::BasicSMLD{T,E}) where {T, E<:SMLMData.AbstractEm
     clusterdata = Vector{Matrix{Float64}}(undef, nclusters)
     for nn = 1:nclusters
         clusterind = (1:npercluster[nn]) .+ ncumulative[nn]
-        clusterdata[nn] = [combineddata[clusterind, :] sortindices[clusterind]]
+        clusterdata[nn] = combineddata[clusterind, :]
     end
 
     return clusterdata
