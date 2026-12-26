@@ -35,7 +35,7 @@ For simulated data where `track_id` indicates ground-truth emitter ID (0, unlink
 ### FrameConnectConfig
 ```julia
 @kwdef struct FrameConnectConfig <: AbstractSMLMConfig
-    n_density_neighbors::Int = 2   # Nearest preclusters for local density estimation
+    n_density_neighbors::Int = 2   # Neighbors, at least, for the local density of blinks
     max_sigma_dist::Float64 = 5.0    # Sigma multiplier for preclustering distance threshold
     max_frame_gap::Int = 5        # Maximum frame gap for temporal adjacency
     max_neighbors::Int = 2             # Maximum nearest-neighbors for precluster membership
@@ -98,7 +98,8 @@ mutable struct ParamStruct
 end
 ```
 
-**Photophysics terms:**
+**Photophysics terms** (not reliable: in simulations `p_miss` up to 3 times too low, `k_on` 4 to 180
+times too high, the density 3 to 20 times off; the links do not use them):
 - `k_on`: Transition rate from dark (non-fluorescent) to visible state
 - `k_off`: Transition rate from visible to dark state
 - `k_bleach`: Irreversible photobleaching rate
@@ -125,6 +126,14 @@ localization and field; `combinelocalizations` checks the same except the frame 
 2D only: emitters that carry `z` are refused. Input order does not matter:
 `frameconnect` sorts a copy by every field, and `info.connected` keeps the caller's order.
 
+## Warnings
+
+`frameconnect` logs one message when linked localizations scatter 1.3 times or more what their
+uncertainties allow (`info.uncertainty_scale`): too small uncertainties, a sample that shakes,
+molecules that move, or neighbors linked to each other. It adds that a calibration was asked for
+and not applied, or that `max_sigma_dist` splits blinks or puts the calibration off; if the
+molecules stay in place, connect again with twice the limit.
+
 ## Calibration (optional)
 
 `FrameConnectConfig(calibration = CalibrationConfig())` fits, per axis, the variance of
@@ -134,6 +143,7 @@ combination. `info.calibration::CalibrationResult` holds the applied `k_scale` a
 `sigma_motion_nm`, the free fit (`A`, `B`, errors, R², bins) for diagnostic plots, the
 applied `A_applied`/`B_applied`, and `warning`. Pairs with a localization that reports
 σ_x or σ_y above 0.1 µm (a failed fit) are left out.
+On a sample that shakes, remove beads first: a few very precise localizations decide the fit.
 `CalibrationConfig` fields: `clamp_k_to_one = true`; `filter_high_chi2` and
 `chi2_filter_threshold` are deprecated and ignored.
 

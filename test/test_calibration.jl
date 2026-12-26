@@ -177,17 +177,17 @@ using Statistics
         # times the errors the longest steps are missing, and k comes out at 1.5 for 1.
         smld = calibration_fixture(k = 1.0, σ_motion = 0.005, photons = (1000.0, 20000.0))
         cfg = CalibrationConfig(clamp_k_to_one = false)
-        _, info = @test_logs (:warn, r"About 1\d% of the pairs are missing.*such as 10") match_mode = :any frameconnect(smld; calibration = cfg)
+        _, info = @test_logs (:warn, r"k_scale and sigma_motion_nm can be off. If the molecules stay in place.*such as 10") match_mode = :any frameconnect(smld; calibration = cfg)
         @test info.calibration.calibration_applied
         @test occursin("larger max_sigma_dist, such as 10", info.calibration.warning)
         # What the warning says helps, and there is no warning then, nor for the usual precision.
         _, info = frameconnect(smld; calibration = cfg, max_sigma_dist = 10.0)
-        @test !occursin("missing", info.calibration.warning)
+        @test !occursin("max_sigma_dist", info.calibration.warning)
         @test info.calibration.k_scale ≈ 1 atol = 0.3
         @test info.calibration.sigma_motion_nm ≈ 5 atol = 0.3
         smld = calibration_fixture(k = 1.3, σ_motion = 0.005)
         _, info = frameconnect(smld; calibration = cfg)
-        @test info.calibration.calibration_applied && !occursin("missing", info.calibration.warning)
+        @test info.calibration.calibration_applied && !occursin("max_sigma_dist", info.calibration.warning)
     end
 
     @testset "a few pairs do not make a slope significant" begin

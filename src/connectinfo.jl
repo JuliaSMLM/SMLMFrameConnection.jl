@@ -36,6 +36,10 @@ Secondary output from `frameconnect()` containing track assignments and algorith
 
 # Rate Parameter Interpretation
 
+The rates and the density are not reliable: in simulations `p_miss` was up to 3 times too low,
+`k_on` 4 to 180 times too high, and `initial_density` 3 to 20 times too high or too low. The
+links do not use them.
+
 The rate parameters describe the photophysics of blinking fluorophores:
 - `k_on`: Rate at which dark emitters convert to visible state
 - `k_off`: Rate at which visible emitters convert to reversible dark state

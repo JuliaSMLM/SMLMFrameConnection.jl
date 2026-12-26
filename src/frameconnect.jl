@@ -22,6 +22,8 @@ photophysics rates in `info` are fitted for information; the links do not use th
 Warns when linked localizations scatter 1.3 times or more what their uncertainties allow:
 the uncertainties are too small, the sample shakes, the molecules move, or neighboring
 molecules are linked to each other. No warning does not mean that the molecules stay in place.
+The same message says when `max_sigma_dist` splits blinks or puts the calibration off, and when
+a calibration was asked for and not applied.
 
 # Arguments
 - `smld::BasicSMLD`: 2D localizations to connect, in any order. Positions must be
@@ -49,6 +51,8 @@ molecules are linked to each other. No warning does not mean that the molecules 
                    more than about 3 times its reported uncertainty: that is many short tracks.
                    Remove such beads by their photon count before. The number dropped is reported
                    as `info.n_filtered` (see [`combinelocalizations`](@ref)).
+- `calibration::Union{CalibrationConfig,Nothing}=nothing`: Correct the reported uncertainties by
+                   the scatter within the tracks before combining (see [`CalibrationConfig`](@ref))
 
 # Returns
 A tuple `(combined, info)`:
@@ -144,8 +148,6 @@ function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T
     # Link the localizations into blinks.
     connectID_sorted, gap_probabilities, uncertainty_scale =
         linklocalizations(smld_preclustered, params, nframes)
-    scale_warning = _scale_warning(uncertainty_scale)
-    isempty(scale_warning) || @warn "frameconnect: $scale_warning."
     connectID_final = Vector{Int}(undef, length(connectID_sorted))
     connectID_final[perm] = connectID_sorted
 
@@ -179,8 +181,20 @@ function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T
         if cal_result.calibration_applied
             smld_to_combine = apply_calibration(smld_connected_sorted, cal_result)
         end
-        cal_result = _with_warning(cal_result, scale_warning)
     end
+
+    # One message for the links and the calibration. A calibration that fell back beside
+    # links that scatter as they should is told in its `warning` only.
+    text = _scale_warning(uncertainty_scale, config.max_sigma_dist, cal_result)
+    logged = [text]
+    if cal_result !== nothing
+        if !isempty(cal_result.warning) && (cal_result.calibration_applied || !isempty(text))
+            push!(logged, "Calibration: " * cal_result.warning)
+        end
+        cal_result = _with_warning(cal_result, text)
+    end
+    filter!(!isempty, logged)
+    isempty(logged) || @warn "frameconnect: $(join(logged, ". "))."
 
     # Combine the connected localizations into higher precision localizations.
     smld_combined = combinelocalizations(smld_to_combine;
@@ -227,14 +241,39 @@ end
 # localization for several molecules lit at once reach it: their links lead to neighbors.
 const _SCALE_WARNING = 1.3
 
-# The text of the warning, or "".
-function _scale_warning(scale)
+# The text of the warning, or "". `calibration` is its result, nothing when it is off.
+function _scale_warning(scale, max_sigma_dist, calibration)
     scale >= _SCALE_WARNING || return ""
-    times = scale >= _SCALE_MAX ? "at least 3" : string(round(scale, digits = 1))
-    return "Linked localizations scatter $times times as far as their reported uncertainties " *
-           "allow. The uncertainties are too small, the sample shakes, the molecules move, or " *
-           "neighboring molecules are linked to each other. The links allow for scatter up to 3 " *
-           "times, the uncertainties of the combined localizations only with a calibration. " *
-           "Frame connection is for molecules that stay in place: it splits the path of a " *
-           "moving molecule into tracks or averages it into one position"
+    most = scale >= _SCALE_MAX
+    text = ["Linked localizations scatter $(most ? "at least 3" : round(scale, digits = 1)) times " *
+            "as far as their reported uncertainties allow. The uncertainties are too small, the " *
+            "sample shakes, the molecules move, or neighboring molecules are linked to each other",
+            "The links allow for scatter up to 3 times" *
+            (most ? "; beyond that, blinks are split and a calibration is off" : "")]
+    if calibration === nothing
+        push!(text, "The uncertainties of the combined localizations are corrected only with a " *
+                    "calibration")
+    elseif !calibration.calibration_applied
+        push!(text, "The calibration was not applied, so the uncertainties of the combined " *
+                    "localizations are not corrected")
+    end
+    push!(text, "Frame connection is for molecules that stay in place: it splits the path of a " *
+                "moving molecule into tracks or averages it into one position")
+    # Two equally precise localizations of one place are farther apart than the limit with
+    # probability exp(-(limit / scale)²). The calibration may have said so already.
+    said = calibration !== nothing && occursin("max_sigma_dist", calibration.warning)
+    if exp(-(max_sigma_dist / scale)^2) >= _LIMIT_WARNING && !said
+        push!(text, _limit_warning(max_sigma_dist, "blinks are split"))
+    end
+    return join(text, ". ")
 end
+
+# From this share of steps beyond the distance limit on the scale warning names the limit: at the
+# default limit from a scale of 2.3. At 3 times, 4% of the blinks were split in simulations, and
+# less than 0.5% with twice the limit.
+const _LIMIT_WARNING = 0.01
+
+_limit_warning(max_sigma_dist, effect) =
+    "Some localizations farther apart than max_sigma_dist = $max_sigma_dist allows are not " *
+    "linked, so $effect. If the molecules stay in place, connect again with a larger " *
+    "max_sigma_dist, such as $(ceil(Int, 2 * max_sigma_dist))"

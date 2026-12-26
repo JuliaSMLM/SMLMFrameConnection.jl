@@ -30,10 +30,10 @@ const _CAL_MIN_PAIRS = 100
 # Reported precisions whose range is at most this fraction of the largest are one value:
 # equal to within rounding.
 const _CAL_EQUAL_REL = 1e-12
-# From this share of pairs missing because of the distance limit of the links on, the result says
-# so. In simulations with 5 nm of motion the motion term was up to 0.2 nm too small below it; at
-# 15% it was 0.7 nm too small, and k up to 1.5 times too large.
-const _CAL_MAX_MISSING = 0.05
+# From this share of steps beyond the distance limit of the links on, weighted as in the fit, the
+# result says so. In simulations with 2 to 7 nm of motion and precisions of 0.7 to 13 nm k was up
+# to 1.08 times too large below it and the motion term 3% too small; at 18%, 1.5 times and 14%.
+const _CAL_MAX_BEYOND = 0.05
 # The bins reported for diagnostic plots: at most _CAL_MAX_BINS, of at least _CAL_BIN_PAIRS.
 const _CAL_MAX_BINS = 20
 const _CAL_BIN_PAIRS = 10
@@ -216,8 +216,8 @@ standard errors. A determined fit whose bound binds (A < 0, or B < 1 with
 `clamp_k_to_one`) is refit with that parameter held at its bound.
 
 `max_sigma_dist` is the limit the tracks were linked with: localizations farther apart than that
-many times the sum of their mean σ are hardly linked. Where the applied fit says that 5% of the
-pairs or more are missing for this reason, as on a sample that shakes by more than the reported
+many times the sum of their mean σ are hardly linked. Where the applied fit puts 5% of the steps
+or more beyond it (weighted as in the fit), as on a sample that shakes by more than the reported
 uncertainties, `warning` says so and asks for a larger limit: the longest distances are not in the
 fit, so the motion term comes out too small, and `k_scale` too large or too small.
 
@@ -405,17 +405,12 @@ function analyze_calibration(smld::BasicSMLD{T,E}, config::CalibrationConfig;
     converged || push!(warnings, "Calibration fit did not converge in $(_CAL_MAX_ITER) " *
                                  "iterations; the last fit was applied")
     # Under the applied fit a pair is farther apart than its limit l with probability
-    # exp(-l²/2v), v its variance per axis: that share was never linked.
-    missing_ = mean(exp(-(1e3 * l)^2 / (2 * (A_applied + B_applied * x)))
-                    for (l, x) in zip(limit_vec, reported_all))
-    if missing_ >= _CAL_MAX_MISSING
-        text = "About $(round(Int, 100 * missing_))% of the pairs are missing, because " *
-               "localizations farther apart than max_sigma_dist = $max_sigma_dist allows are not " *
-               "linked. k_scale and sigma_motion_nm are off. Connect again with a larger " *
-               "max_sigma_dist, such as $(ceil(Int, 2 * max_sigma_dist))"
-        @warn "frameconnect calibration: $text."
-        push!(warnings, text)
-    end
+    # exp(-l²/2v), v its variance per axis, and then hardly linked. Weighted as in the fit
+    # (1/v²): a few precise pairs, of a bead, can decide it.
+    predicted = A_applied .+ B_applied .* reported_all
+    beyond = sum(@. exp(-(1e3 * limit_vec)^2 / 2predicted) / predicted^2) / sum(@. 1 / predicted^2)
+    beyond >= _CAL_MAX_BEYOND &&
+        push!(warnings, _limit_warning(max_sigma_dist, "k_scale and sigma_motion_nm can be off"))
 
     # Reported fit: the free two-parameter fit (A, B, errors, R², bins), so the line
     # A + B·x goes through the stored bins. Converted from nm² to μm².
