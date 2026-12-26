@@ -144,26 +144,9 @@ function main()
     @printf("  Reduction ratio:      %.1fx\n", info.n_input / info.n_combined)
 
     # =========================================================================
-    # 6. Compare estimated vs true parameters
+    # 6. Precision improvement
     # =========================================================================
-    println("\n6. Parameter Estimation")
-    println("-" ^ 70)
-
-    # True per-frame rates (convert from Hz to per-frame at framerate)
-    dt = 1.0 / params.framerate
-    true_k_off_pf = 3.0 * dt              # k_off=3 Hz
-
-    println("  Parameter    True (Hz)    Estimated (/frame)    True (/frame)")
-    println("  " * "-" ^ 60)
-    @printf("  k_off        %.2f         %.4f ± %.4f       %.4f\n",
-            3.0, info.k_off, info.k_off_sigma, true_k_off_pf)
-    @printf("  p_miss       -            %.4f ± %.4f       0 (none taken out)\n",
-            info.p_miss, info.p_miss_sigma)
-
-    # =========================================================================
-    # 7. Precision improvement
-    # =========================================================================
-    println("\n7. Precision Improvement")
+    println("\n6. Precision Improvement")
     println("-" ^ 70)
 
     input_σ = mean([e.σ_x for e in smld_input.emitters])

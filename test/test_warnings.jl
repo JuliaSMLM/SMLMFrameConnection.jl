@@ -71,46 +71,33 @@ include("simulated_blinks.jl")
         text, info = message(shaking(short, 0.01); on()...)
         @test !occursin("can be off", text)
         # A bead so precise that its few linked steps fit a line without motion: the distance limit
-        # can look harmless, and the localizations of the blinks lie off the line.
+        # can look harmless.
         for limit in (5.0, 10.0)
             text, info = message(shaking(short, 0.0075; bead = limit == 5 ? 0.0005 : 0.0003); on(max_sigma_dist = limit)...)
             @test info.calibration.k_scale > 1.3
             @test occursin(r"without the most precise localizations the fitted scale is \S+, not.*remove them before", text)
         end
-        # Long blinks of one precision: the line goes through them and the bead, so no bin is off it.
+        # Long blinks of one precision: the line goes through them and the bead.
         text, info = message(shaking(long, 0.0075; bead = 0.0003); on(max_sigma_dist = 10.0)...)
         @test info.calibration.k_scale > 1.3
         @test occursin("without the most precise localizations", text)
     end
 
-    @testset "uncertainties right to a few percent, as from real fits" begin
-        # Fits report variances that are up to 10% off, more at the ends of their range. The scale is
-        # right all the same, so nothing is said.
-        Random.seed!(5)
-        em = Emitter2DFit{Float64}[]
-        for t in 1:8000
-            x, y, σ = 6 * rand(), 6 * rand(), 0.006 * exp(1.0 * rand())
-            r = σ / sqrt(1 + 0.24 * (2 * log(σ / 0.006) - 1)^2 - 0.08)   # reported
-            append!(em, [Emitter2DFit{Float64}(x + σ * randn(), y + σ * randn(), 500.0, 10.0, r, r, 0.0,
-                                               1.0, 1.0, f, 1, t, 0) for f in 1:5])
+    @testset "false detections do not make a right calibration look wrong" begin
+        # They report large uncertainties and get a few wrong links. Up to the last draft of 0.4.0 the
+        # few bins that these fill gave a warning of beads and of datasets that were not there.
+        for seed in 1:3
+            smld = blinking(; lit = 0.4, on = 5.0, off = 1000.0, frames = 1000, pixels = 40, seed)
+            Random.seed!(seed)
+            wrong = [Emitter2DFit{Float64}(4 * rand(), 4 * rand(), 80.0, 10.0, s, s, 0.0, 9.0, 3.0,
+                                           rand(1:1000), 1, 0, 0) for s in 0.02 .+ 0.02 .* rand(length(smld.emitters) ÷ 2)]
+            both = BasicSMLD([smld.emitters; wrong], smld.camera, smld.n_frames, 1, Dict{String,Any}())
+            logs, (_, info) = Test.collect_test_logs(min_level = Base.CoreLogging.Warn) do
+                frameconnect(both; calibration = CalibrationConfig(clamp_k_to_one = false))
+            end
+            @test 0.95 < info.calibration.k_scale < 1.05
+            @test isempty(logs) && isempty(info.calibration.warning)
         end
-        smld = BasicSMLD(em, short.camera, 5, 1, Dict{String,Any}())
-        result = SMLMFrameConnection.analyze_calibration(smld, CalibrationConfig(clamp_k_to_one = false))
-        bins = result.bin_observed ./ (result.A .+ result.B .* result.bin_centers) .- 1
-        @test 0.06 < sqrt(sum(abs2, bins) / length(bins)) < 0.09      # the case under test
-        @test 0.9 < result.k_scale < 1.1
-        @test isempty(result.warning)
-    end
-
-    @testset "datasets whose uncertainties are wrong by different factors" begin
-        # No bead and no shaking; the second dataset reports its uncertainties 2 times too small.
-        second = toosmall(blinking(lit = 0.3, on = 5.0, off = 1000.0, frames = 1000, pixels = 60, seed = 2), 2)
-        both = [Emitter2DFit{Float64}(e.x, e.y, e.photons, e.bg, e.σ_x, e.σ_y, e.σ_xy, 1.0, 1.0,
-                                      e.frame, d, e.track_id, 0)
-                for (d, smld) in ((1, short), (2, second)) for e in smld.emitters]
-        text, info = message(BasicSMLD(both, short.camera, short.n_frames, 2, Dict{String,Any}()); on()...)
-        @test info.calibration.sigma_motion_nm > 3
-        @test occursin(r"bins \d+% off the line.*datasets.*separate calls", text)
     end
 
     @testset "every recording with too many competing localizations is named, once" begin

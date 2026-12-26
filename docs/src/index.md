@@ -55,10 +55,12 @@ Input `BasicSMLD` must contain `Emitter2DFit` emitters with:
 - `photons`, `bg`: Photometry (summed in output)
 - `dataset`: Dataset identifier (default: 1)
 
-`frameconnect` refuses input that breaks these with an `ArgumentError` naming the
-localization and field; `combinelocalizations` checks the same except the frame rules (it
-only groups by track and takes each track's earliest frame). Localizations that carry `z`
-(3D) are refused the same way by both; frame connection is 2D only.
+A localization with an infinite `σ_x` or `σ_y`, as fitters mark a failed fit, is left out with a
+warning that counts them; it has `track_id` 0 in `info.connected`. `frameconnect` refuses other
+input that breaks these with an `ArgumentError` naming the localization and field;
+`combinelocalizations` checks the same except the frame rules (it only groups by track and takes
+each track's earliest frame). Localizations that carry `z` (3D) are refused the same way by both;
+frame connection is 2D only.
 
 Localizations may come in any order (for example SMLMSim's output, grouped by emitter):
 `frameconnect` works on a copy sorted by every field, so the result is the same for any
@@ -71,7 +73,7 @@ track of one localization.
 ## Algorithm Overview
 
 1. **Preclustering**: Groups spatially and temporally adjacent localizations into candidate clusters
-2. **Linking**: Solves a linear assignment problem (LAP) for the best set of links, from the distances and frame gaps measured on the links themselves, in a few passes. The rate at which blinks end and the share of missed localizations (`info.k_off`, `info.p_miss`) are counted on the finished tracks
+2. **Linking**: Solves a linear assignment problem (LAP) for the best set of links, from the distances and frame gaps measured on the links themselves, in a few passes
 3. **Combination**: Combines connected localizations using MLE weighted mean for improved precision
 
 ## Outputs
@@ -82,6 +84,9 @@ track of one localization.
 | `info.connected` | Original localizations with `track_id` assigned |
 | `info.n_tracks` | Number of tracks formed |
 | `info.elapsed_s` | Wall time in seconds |
+
+No rate of blinking is reported. Where the images of two lit emitters overlap, one or both are not
+localized, which looks the same as the end of a blink, and a blink can be several tracks.
 
 ## Parameters
 
@@ -111,7 +116,7 @@ place. The scale is one number, the scatter of the typical localization. An emit
 such as a bead, has its own, and counts as one link in that of the others. Where the sample
 shakes and few of the molecules are much brighter than the rest, add the shaking to all `σ_x`
 and `σ_y` first (`sqrt(σ^2 + shaking^2)`), or the bright ones are split. Connect datasets whose
-uncertainties are wrong by different factors in separate calls. The
+uncertainties are wrong by different factors in separate calls: mostly no warning tells of them. The
 uncertainties of the combined localizations are corrected only with `calibration`.
 
 ## API Reference

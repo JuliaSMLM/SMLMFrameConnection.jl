@@ -63,22 +63,17 @@ struct FrameConnectInfo{T} <: AbstractSMLMInfo
     n_tracks::Int                 # Number of tracks formed (pre length-filter)
     n_combined::Int               # Number of output localizations (post length-filter)
     n_filtered::Int               # Tracks dropped outside track_length range (0 if disabled)
-    k_off::Float64                # Rate at which a blink ends (1/frame), NaN if the tracks do not say
-    k_off_sigma::Float64          # Its standard error
-    p_miss::Float64               # Share of a blink's localizations that are missed
-    p_miss_sigma::Float64         # Its standard error
     elapsed_s::Float64            # Wall time in seconds
     algorithm::Symbol             # Algorithm used (:lap)
     n_preclusters::Int            # Number of preclusters formed
     calibration::Union{CalibrationResult, Nothing}  # Calibration diagnostics (nothing if disabled)
-    gap_probabilities::Vector{Float64}  # Share of localizations whose blink goes on 1, 2, … frames later
+    gap_probabilities::Vector{Float64}  # Share of localizations whose track goes on 1, 2, … frames later
     uncertainty_scale::Float64    # Scatter of linked localizations over the reported one (≥ 1)
 end
 ```
 
-`k_off` and `p_miss` are measured on all tracks, also on those that `track_length` drops: remove beads
-before. Dark times of about 20 frames or blinks of about a frame make `k_off` too low and `p_miss` too
-high; the docstring has the numbers.
+No rate of blinking is reported: where the images of two lit emitters overlap, one or both are not
+localized, which looks the same as the end of a blink, and a blink can be several tracks.
 
 **Access track assignments:**
 ```julia
@@ -102,8 +97,10 @@ Input `BasicSMLD` must contain emitters with position uncertainties.
 - `dataset`: Dataset identifier (default: 1)
 - `track_id`: Set to 0 for input (populated by algorithm)
 
-`frameconnect` refuses input that breaks these with an `ArgumentError` naming the
-localization and field; `combinelocalizations` checks the same except the frame rules.
+A localization with an infinite `σ_x` or `σ_y`, as fitters mark a failed fit, is left out with a
+warning that counts them; it has `track_id` 0 in `info.connected`. `frameconnect` refuses other
+input that breaks these with an `ArgumentError` naming the localization and field;
+`combinelocalizations` checks the same except the frame rules.
 2D only: emitters that carry `z` are refused. Input order does not matter:
 `frameconnect` sorts a copy by every field, and `info.connected` keeps the caller's order.
 
@@ -116,9 +113,10 @@ and not applied, or that `max_sigma_dist` splits blinks; if the molecules stay i
 again with twice the limit.
 
 With a calibration it warns, at any scatter, when the applied fit can be off: steps beyond
-`max_sigma_dist` (raise it), or data off the fitted line (remove beads; connect datasets whose
-uncertainties are wrong by different factors in separate calls). A calibration that was not
-applied while linked localizations scatter less than 1.3 times is told only in
+`max_sigma_dist` (raise it), or a few very precise localizations that decide the fit (remove
+beads). Datasets whose uncertainties are wrong by different factors get one correction that is right
+for none of them, mostly without a warning: connect them in separate calls. A calibration that was not applied
+while linked localizations scatter less than 1.3 times is told only in
 `info.calibration.warning`, so read `info.calibration.calibration_applied`.
 
 It also warns, before it starts, when more than 2,000 localizations in one place compete for links,

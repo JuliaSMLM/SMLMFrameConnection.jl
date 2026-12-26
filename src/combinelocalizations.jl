@@ -11,7 +11,8 @@ Combine clustered localizations in `smld` into higher precision localizations.
 This function combines localizations in `smld` that share the same value of
 track_id within one dataset.  Localizations are combined assuming they arose from
 independent measurements of the same position with Gaussian errors. A localization
-with `track_id == 0` (SMLMData's "unlinked") is passed through on its own. Each
+with `track_id == 0` (SMLMData's "unlinked") is passed through on its own. One with an
+infinite σ_x or σ_y, as fitters mark a failed fit, is left out, with a warning. Each
 combined localization takes frame, dataset and id from its track's earliest
 localization; the result does not depend on the order of the input.
 
@@ -26,6 +27,7 @@ times its reported uncertainty is many short tracks: remove it by its photon cou
 function combinelocalizations(smld::BasicSMLD{T,E};
     track_length::Union{Tuple{Float64,Float64},Nothing}=nothing) where {T, E<:SMLMData.AbstractEmitter}
     _check_2d(smld, "combinelocalizations")
+    smld = _without_failed_fits(smld, "combinelocalizations")
     _check_inputs(smld, "combinelocalizations"; frames = false)
     # Extract arrays from emitters
     emitters = smld.emitters

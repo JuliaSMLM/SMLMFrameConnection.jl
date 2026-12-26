@@ -72,9 +72,8 @@ down and `sigma_motion_nm` up: by about 1.5–2% and 1 nm at 1,000 pairs, 0.5% a
 - `warning::String`: Why calibration fell back (too few pairs, reported uncertainties
   that do not vary, or motion and CRLB scale not separable), or, on an applied calibration, that
   the fit did not converge, that `max_sigma_dist` kept too many of the longest steps from being
-  linked (raise it), or that the most precise localizations decide the fit or the bins lie off the
-  fitted line (on a sample that shakes, remove beads before frame connection; connect datasets whose
-  uncertainties are wrong by different factors in separate calls);
+  linked (raise it), or that the most precise localizations decide the fit (on a sample that shakes,
+  remove beads before frame connection);
   and `frameconnect`'s own warning that linked localizations scatter more than their uncertainties
   allow (`uncertainty_scale` of 1.3 or more, see [`FrameConnectInfo`](@ref)). Empty if OK
 - `A_applied::Float64`: Intercept applied, in μm² (≥ 0): the free fit's, or a refit with a
@@ -289,6 +288,19 @@ function _check_2d(smld::BasicSMLD, fname::AbstractString)
             "z and σ_z. Pass 2D localizations (for example Emitter2DFit)."))
     end
     return nothing
+end
+
+# A fit that measured nothing, as fitters such as GaussMLE mark it.
+_failed_fit(e) = e.σ_x == Inf || e.σ_y == Inf
+
+# `smld` without its failed fits, which a warning counts.
+function _without_failed_fits(smld::BasicSMLD, fname::AbstractString)
+    keep = findall(!_failed_fit, smld.emitters)
+    n, left_out = length(smld.emitters), length(smld.emitters) - length(keep)
+    left_out == 0 && return smld
+    @warn "$fname: $left_out of $n localizations left out: their σ_x or σ_y is infinite, as a " *
+          "fitter marks a failed fit."
+    return BasicSMLD(smld.emitters[keep], smld.camera, smld.n_frames, smld.n_datasets, smld.metadata)
 end
 
 """

@@ -11,7 +11,7 @@ include("test_helpers.jl")
         smld = BasicSMLD(emitters, camera, 1, 1, Dict{String,Any}())
 
         info = FrameConnectInfo{Float64}(
-            smld, 10, 5, 5, 0, 0.5, 0.01, 0.05, 0.02, 1.5, :lap, 3, nothing, [0.8, 0.1], 1.1
+            smld, 10, 5, 5, 0, 1.5, :lap, 3, nothing, [0.8, 0.1], 1.1
         )
 
         @test info isa FrameConnectInfo{Float64}
@@ -20,9 +20,6 @@ include("test_helpers.jl")
         @test info.n_tracks == 5
         @test info.n_combined == 5
         @test info.n_filtered == 0
-        @test info.k_off == 0.5
-        @test info.p_miss == 0.05
-        @test info.k_off_sigma == 0.01 && info.p_miss_sigma == 0.02
         @test info.elapsed_s == 1.5
         @test info.algorithm == :lap
         @test info.n_preclusters == 3

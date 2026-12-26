@@ -60,8 +60,7 @@ end
             @testset "$k" begin
                 @test info.n_combined == ref_info.n_combined
                 @test info.n_preclusters == ref_info.n_preclusters
-                @test isequal(info.k_off, ref_info.k_off)
-                @test isequal(info.p_miss, ref_info.p_miss)
+                @test info.gap_probabilities == ref_info.gap_probabilities
                 # info.connected keeps the caller's order: map back to native order.
                 tracks = zeros(Int, n)
                 tracks[p] = [e.track_id for e in info.connected.emitters]

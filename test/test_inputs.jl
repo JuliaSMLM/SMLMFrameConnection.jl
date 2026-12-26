@@ -37,6 +37,46 @@ using Random
         @test_throws ArgumentError combinelocalizations(make_test_smld(tr; n_frames = 2))
     end
 
+    @testset "failed fits are left out, not refused" begin
+        # GaussMLE reports infinite uncertainties for a fit that measured nothing. One such fit made
+        # frameconnect refuse the whole table.
+        failed(f; x = 5.0, track_id = 0) = Emitter2DFit{Float64}(x, 5.0, 1.0, 10.0, Inf, Inf, 0.0, Inf, Inf,
+                                                                 f, 1, track_id, 77)
+        good = [make_blinking_molecule(5.0, 5.0, 1:4); make_blinking_molecule(8.0, 8.0, 2:5)]
+        # First, between and last; one in the frame of a blink, one without a position.
+        em = [failed(1); good[1:3]; failed(3; x = NaN); good[4:8]; failed(5)]
+        at = [1, 5, 11]
+        warned(f) = Test.collect_test_logs(f; min_level = Base.CoreLogging.Warn)
+        _, (combined, info) = warned(() -> frameconnect(make_test_smld(good; n_frames = 5)))
+        for config in (FrameConnectConfig(), FrameConnectConfig(calibration = CalibrationConfig()))
+            logs, (c, i) = warned(() -> frameconnect(make_test_smld(em; n_frames = 5), config))
+            @test count(l -> occursin("frameconnect: 3 of 11 localizations left out", l.message), logs) == 1
+            @test [(e.x, e.y, e.σ_x, e.track_id) for e in c.emitters] ==
+                  [(e.x, e.y, e.σ_x, e.track_id) for e in combined.emitters]
+            @test (i.n_input, i.n_tracks, i.n_combined) == (11, 2, 2)
+            # In the caller's order, the failed ones in no track.
+            back = i.connected.emitters
+            @test [e.id == 77 for e in back] == [k in at for k in 1:11]
+            @test all(back[k].track_id == 0 && back[k].σ_x == Inf for k in at)
+            @test [e.track_id for e in back[setdiff(1:11, at)]] == [e.track_id for e in info.connected.emitters]
+        end
+        # Nothing but failed fits, also in Float32.
+        for T in (Float64, Float32)
+            only = [Emitter2DFit{T}(5, 5, 1, 10, Inf, Inf, 0, Inf, Inf, f, 1, 0, 0) for f in 1:3]
+            logs, (c, i) = warned(() -> frameconnect(make_test_smld(only; n_frames = 3)))
+            @test length(logs) == 1 && isempty(c.emitters)
+            @test length(i.connected.emitters) == 3 && i.n_input == 3 && i.n_tracks == 0
+            @test eltype(i.connected.emitters) == Emitter2DFit{T}
+        end
+        # The same in the two functions for given tracks.
+        tracks = [make_emitter(5.0, 5.0, 1; track_id = 1), failed(2; track_id = 1), make_emitter(5.0, 5.0, 3; track_id = 1)]
+        logs, c = warned(() -> combinelocalizations(make_test_smld(tracks; n_frames = 3)))
+        @test occursin("combinelocalizations: 1 of 3", only(logs).message)
+        @test only(c.emitters).σ_x ≈ 0.02 / sqrt(2)
+        logs, (connected, c) = warned(() -> defineidealFC(make_test_smld(tracks; n_frames = 3)))
+        @test length(connected.emitters) == 3 && only(c.emitters).σ_x ≈ 0.02 / sqrt(2)
+    end
+
     @testset "combinelocalizations keeps unlinked and per-dataset tracks apart" begin
         # track_id 0 is SMLMData's "unlinked": three of them used to become one
         # localization at their mean position, across datasets.

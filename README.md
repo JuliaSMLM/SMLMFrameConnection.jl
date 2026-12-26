@@ -41,9 +41,9 @@ For complete SMLM workflows (detection + fitting + frame-connection + rendering)
 | `max_frame_gap` | 5 | Maximum number of frames from one localization of a blink to the next |
 | `max_neighbors` | 2 | Maximum nearest-neighbors for precluster membership |
 | `track_length` | `nothing` | Inclusive `(min, max)` range on localizations per track; tracks outside it are dropped (`nothing` disables). `info.n_filtered` reports the count dropped |
-| `calibration` | `nothing` | `CalibrationConfig()` fits the CRLB scale `k` and a motion term `σ_motion` from consecutive localizations in tracks and applies `Σ = σ_motion² I + k² Σ_CRLB` before combining; results in `info.calibration`. It warns when `max_sigma_dist` keeps the longest distances out of the tracks, as where the sample shakes by more than the uncertainties: raise it then. On a sample that shakes, remove beads first: it warns when a few very precise localizations decide the fit, and when the data lie off the fitted line, as with datasets whose uncertainties are wrong by different factors: connect those in separate calls |
+| `calibration` | `nothing` | `CalibrationConfig()` fits the CRLB scale `k` and a motion term `σ_motion` from consecutive localizations in tracks and applies `Σ = σ_motion² I + k² Σ_CRLB` before combining; results in `info.calibration`. It warns when `max_sigma_dist` keeps the longest distances out of the tracks, as where the sample shakes by more than the uncertainties: raise it then. On a sample that shakes, remove beads first: it warns when a few very precise localizations decide the fit. Datasets whose uncertainties are wrong by different factors get one correction that is right for none of them, mostly without a warning: connect those in separate calls |
 
-**Input:** `Emitter2DFit` localizations (2D only) with finite `x`, `y`; finite `σ_x`, `σ_y` > 0; a positive-definite covariance (`|σ_xy| < σ_x σ_y`); for `frameconnect`, `frame` ≥ 1 and `n_frames` ≥ the largest frame (or 0). Other input is refused with an `ArgumentError`. Input order does not matter.
+**Input:** `Emitter2DFit` localizations (2D only) with finite `x`, `y`; finite `σ_x`, `σ_y` > 0; a positive-definite covariance (`|σ_xy| < σ_x σ_y`); for `frameconnect`, `frame` ≥ 1 and `n_frames` ≥ the largest frame (or 0). Other input is refused with an `ArgumentError`, except failed fits: a localization with an infinite `σ_x` or `σ_y`, as [GaussMLE.jl](https://github.com/JuliaSMLM/GaussMLE.jl) reports for a fit that measured nothing, is left out, and a warning counts them. Input order does not matter.
 
 ```julia
 # Keyword form (most common)
@@ -65,19 +65,19 @@ config = FrameConnectConfig(max_frame_gap=10, max_sigma_dist=3.0)
 | Output | Description |
 |--------|-------------|
 | `combined` | High-precision combined localizations (main output) |
-| `info.connected` | Input with `track_id` assigned (per-frame data with labels) |
+| `info.connected` | Input with `track_id` assigned (per-frame data with labels); 0 for failed fits |
 | `info.n_input` | Number of input localizations |
 | `info.n_tracks` | Number of tracks formed |
 | `info.n_combined` | Number of output localizations |
 | `info.n_filtered` | Number of tracks that `track_length` dropped |
-| `info.k_off`, `info.k_off_sigma` | Rate at which a blink ends, dark or bleached (1/frame), measured on the tracks, and its standard error. Remove beads before frame connection: tracks that `track_length` drops count too. Low where dark times are short, far too low for blinks of a frame or less (numbers in the docstring of `FrameConnectInfo`). `NaN` where the tracks hold no answer, as with `max_frame_gap` below 2 |
-| `info.p_miss`, `info.p_miss_sigma` | Share of the localizations of a blink that are missed, measured on the tracks, and its standard error; high or `NaN` where `k_off` is low or `NaN` |
-| `info.gap_probabilities` | Share of the localizations whose blink goes on 1, 2, … `max_frame_gap` frames later, counted on the tracks |
+| `info.gap_probabilities` | Share of the localizations whose track goes on 1, 2, … `max_frame_gap` frames later |
 | `info.uncertainty_scale` | How many times farther than their reported uncertainties allow linked localizations scatter (at least 1) |
 | `info.calibration` | Result of the calibration: `k_scale`, `sigma_motion_nm`, `calibration_applied`, `warning` and the fit; `nothing` without `calibration` |
 | `info.elapsed_s` | Wall time (seconds) |
 | `info.algorithm` | Algorithm used (`:lap`) |
 | `info.n_preclusters` | Number of preclusters formed |
+
+**No rates.** The rates at which blinks end and dark emitters return, the share of missed localizations and the number of emitters are not reported, because the tracks do not say them. Where the images of two lit emitters overlap, one or both are not localized, and that looks the same as the end of a blink: in simulated movies with 0.3 lit emitters per μm² and frame, detected and fitted, tracks ended 1.3 to 1.8 times as often as blinks. So there, a blink can be several tracks.
 
 ### Combination Method
 
@@ -89,7 +89,7 @@ Connected localizations are combined using maximum likelihood estimation (MLE) w
 ## Algorithm Pipeline
 
 1. **Precluster**: Spatiotemporal clustering using KDTree nearest-neighbor search within `max_sigma_dist * σ` distance and `max_frame_gap` frames
-2. **Link**: Weigh each possible link (distance and frame gap) against the start of a new blink, choose the best set as a linear assignment problem with Hungarian.jl, measure gaps, scatter and blink density on the links, and repeat. `info.k_off` and `info.p_miss` are counted on the finished tracks
+2. **Link**: Weigh each possible link (distance and frame gap) against the start of a new blink, choose the best set as a linear assignment problem with Hungarian.jl, measure gaps, scatter and blink density on the links, and repeat
 3. **Combine**: MLE weighted mean using full 2×2 covariance (precision-weighted)
 
 ## Example

@@ -16,24 +16,25 @@ localizations using their MLE position estimate assuming Gaussian noise.
 A blink is the localizations of one emitter that follow each other within `max_frame_gap`
 frames. How likely the next one is after 1, 2, … frames, how far linked localizations
 scatter, and how many blinks start per area and frame are measured on the data, over a few
-passes, and decide the links (`info.gap_probabilities`, `info.uncertainty_scale`). The
-rate at which blinks end and the share of missed localizations are counted on the finished
-tracks (`info.k_off`, `info.p_miss`).
+passes, and decide the links (`info.gap_probabilities`, `info.uncertainty_scale`). Rates of
+blinking are not reported (see [`FrameConnectInfo`](@ref)).
 
 Warns when linked localizations scatter 1.3 times or more what their uncertainties allow:
 the uncertainties are too small, the sample shakes, the molecules move, or neighboring
 molecules are linked to each other. No warning does not mean that the molecules stay in place.
 The same message says when `max_sigma_dist` splits blinks and when a calibration that was asked
 for was not applied. With a calibration it warns, at any scatter, when the applied fit can be off:
-steps beyond `max_sigma_dist`, or data off the fitted line. A calibration that was not applied
-while linked localizations scatter less than 1.3 times is told only in
+steps beyond `max_sigma_dist`, or a few very precise localizations that decide it. A calibration
+that was not applied while linked localizations scatter less than 1.3 times is told only in
 `info.calibration.warning`.
 
 # Arguments
 - `smld::BasicSMLD`: 2D localizations to connect, in any order. Positions must be
                      finite, σ_x and σ_y finite and > 0 with a positive-definite
                      covariance, frames 1-based and at most `n_frames` (when it is
-                     set); otherwise an `ArgumentError` names the localization. Localizations that
+                     set); otherwise an `ArgumentError` names the localization. Localizations
+                     with an infinite σ_x or σ_y, as fitters mark a failed fit, are left out
+                     with a warning that counts them. Localizations that
                      carry z (3D) are refused with an `ArgumentError`; output emitters are
                      `Emitter2DFit`, so fields beyond those (e.g. a fit p-value) are not
                      carried into `info.connected`.
@@ -89,6 +90,8 @@ end
 function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T, E<:SMLMData.AbstractEmitter}
     t_start = time()
     _check_2d(smld, "frameconnect")
+    failed = findall(_failed_fit, smld.emitters)
+    isempty(failed) || return _connect_without(smld, failed, config, t_start)
     _check_inputs(smld, "frameconnect")
 
     # Degrade gracefully on empty input: there is nothing to connect, so return
@@ -107,7 +110,6 @@ function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T
         info = FrameConnectInfo{T}(
             smld,                 # connected: input passthrough (no tracks to assign)
             0, 0, 0, 0,           # n_input, n_tracks, n_combined, n_filtered
-            NaN, NaN, NaN, NaN,   # k_off, p_miss and their errors
             time() - t_start,     # elapsed_s
             :lap,                 # algorithm
             0,                    # n_preclusters
@@ -135,8 +137,6 @@ function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T
     # Link the localizations into blinks.
     connectID_sorted, gap_probabilities, uncertainty_scale =
         linklocalizations(smld_preclustered, config, nframes)
-    rates = blinkrates([e.frame for e in smld_sorted.emitters], connectID_sorted, nframes,
-                       config.max_frame_gap)
     connectID_final = Vector{Int}(undef, length(connectID_sorted))
     connectID_final[perm] = connectID_sorted
 
@@ -209,8 +209,6 @@ function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T
         n_tracks,
         length(smld_combined.emitters),
         n_filtered,
-        rates.k_off, rates.k_off_sigma,
-        rates.p_miss, rates.p_miss_sigma,
         elapsed_s,
         :lap,
         n_preclusters,
@@ -220,6 +218,29 @@ function frameconnect(smld::BasicSMLD{T,E}, config::FrameConnectConfig) where {T
     )
 
     return (smld_combined, info)
+end
+
+# Connect the localizations without the failed fits `failed`, which come back in `info.connected`
+# at their places, in no track.
+function _connect_without(smld, failed, config, t_start)
+    combined, info = frameconnect(_without_failed_fits(smld, "frameconnect"), config)
+    ET = typeof(first(smld.emitters).x)
+    connected = Vector{SMLMData.Emitter2DFit{ET}}(undef, length(smld.emitters))
+    connected[setdiff(eachindex(connected), failed)] = info.connected.emitters
+    for i in failed
+        e = smld.emitters[i]
+        connected[i] = SMLMData.Emitter2DFit{ET}(
+            e.x, e.y, e.photons, e.bg, e.σ_x, e.σ_y, e.σ_xy, e.σ_photons, e.σ_bg,
+            e.frame, e.dataset, 0, e.id
+        )
+    end
+    # All other fields as they are.
+    values = Dict{Symbol,Any}(f => getfield(info, f) for f in fieldnames(FrameConnectInfo))
+    values[:connected] = BasicSMLD(connected, smld.camera, smld.n_frames, smld.n_datasets,
+                                   copy(smld.metadata))
+    values[:n_input] = length(connected)
+    values[:elapsed_s] = time() - t_start
+    return combined, typeof(info)((values[f] for f in fieldnames(FrameConnectInfo))...)
 end
 
 # From this scale on frameconnect warns. Still emitters whose uncertainties are right gave at

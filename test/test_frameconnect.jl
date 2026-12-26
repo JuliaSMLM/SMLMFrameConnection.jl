@@ -74,18 +74,6 @@ include("test_helpers.jl")
         end
     end
 
-    @testset "rates of blinks that never end" begin
-        emitters = vcat((make_blinking_molecule(5.0k, 5.0k, collect(1:10)) for k in 1:4)...)
-        smld = make_test_smld(emitters; n_frames=10)
-
-        (combined, info) = frameconnect(smld)
-
-        # Every molecule is there in all ten frames: no blink ends and none is missed.
-        @test info.k_off == 0 && info.p_miss == 0
-        # 28 localizations are not enough to say that the rate is 0.
-        @test info.k_off_sigma > 0.03 && info.p_miss_sigma > 0.03
-    end
-
     @testset "respects max_frame_gap" begin
         # Create molecules with gaps, plus background for density estimation
         emitters = vcat(

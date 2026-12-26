@@ -34,7 +34,7 @@ const _CAL_EQUAL_REL = 1e-12
 # result says so. In simulations with 2 to 7 nm of motion and precisions of 0.7 to 13 nm k was up
 # to 1.08 times too large below it and the motion term 3% too small; at 18%, 1.5 times and 14%.
 const _CAL_MAX_BEYOND = 0.05
-# The result says that the model does not hold in two cases. First, the fit is made again without the
+# The result says that a few pairs decide the fit. The fit is made again without the
 # pairs that report less than this share of the variance of the median track (half its σ), such as
 # those of a bead, which weigh most: the slope then changes the scale by this much or more, and by 3
 # standard errors. In 336 simulations with 1 or 3 beads of 0.3 to 2 nm on a sample that shakes by 0
@@ -43,10 +43,8 @@ const _CAL_MAX_BEYOND = 0.05
 # where the scale was right.
 const _CAL_PRECISE = 0.25
 const _CAL_MAX_SCALE_CHANGE = 0.05
-# Second, the bins lie this far from the fitted line (rms, relative, what chance gives taken off):
-# datasets with uncertainties wrong by factors 1.2 apart or more put them 9 to 17% off. The
-# uncertainties of real fits hold to a few percent only: 0 to 7%, where the scale is right.
-const _CAL_MAX_OFF_LINE = 0.1
+# How far the bins lie from the fitted line is not checked: false detections put them 10% off where the
+# scale is right, and datasets whose uncertainties are wrong by different factors mostly lie on it.
 # The bins reported for diagnostic plots: at most _CAL_MAX_BINS, of at least _CAL_BIN_PAIRS.
 const _CAL_MAX_BINS = 20
 const _CAL_BIN_PAIRS = 10
@@ -139,7 +137,7 @@ function _pair_wls(reported, observed, keep, shares, leading, A, B;
 end
 
 # The fitted pairs in bins of about equal numbers of pairs, in order of reported value, for
-# diagnostic plots and `_off_line`; the fit does not use them. Equal values share a bin. Also the R² of the
+# diagnostic plots; the fit does not use them. Equal values share a bin. Also the R² of the
 # bin means about the line A + B·x, each weighted by its pairs' predicted variances.
 function _calibration_bins(reported, observed, keep, A, B)
     order = sort(findall(keep); by = i -> reported[i])
@@ -169,14 +167,6 @@ function _with_warning(result::CalibrationResult, text::String)
     joined = isempty(result.warning) ? text : result.warning * "; " * text
     return CalibrationResult((f == :warning ? joined : getfield(result, f)
                               for f in fieldnames(CalibrationResult))...)
-end
-
-# How far the bins lie from the line of `fit`, relative, rms over the pairs. By chance a bin of n
-# pairs lies 1/√n off; that is taken off, and the result is 0 where chance can explain it.
-function _off_line(bins, fit)
-    off2 = @. bins.counts * (bins.observed / (fit.A + fit.B * bins.centers) - 1)^2
-    excess = sum(off2) - length(off2)
-    return excess >= 2 * length(off2) ? sqrt(excess / sum(bins.counts)) : 0.0
 end
 
 # The scale of a free fit without the most precise pairs (see `_CAL_PRECISE`); NaN where there are none
@@ -258,8 +248,9 @@ or more beyond it (weighted as in the fit), as on a sample that shakes by more t
 uncertainties, `warning` says so and asks for a larger limit: the longest distances are not in the
 fit, so the motion term comes out too small, and `k_scale` too large or too small. `warning` also
 says when the most precise localizations decide the fit (without them its scale differs by 5% or
-more), as those of a bead do on a sample that shakes, and when the bins lie 10% or more off the
-fitted line, as where datasets have uncertainties that are wrong by different factors.
+more), as those of a bead do on a sample that shakes. Datasets whose uncertainties are wrong by
+different factors get one correction that is right for none of them, mostly without a warning:
+connect them in separate calls.
 
 Falls back gracefully (returns `calibration_applied=false`, with the reason in `warning`)
 if fewer than 100 such pairs are available, the reported precisions are one
@@ -453,18 +444,15 @@ function analyze_calibration(smld::BasicSMLD{T,E}, config::CalibrationConfig;
     beyond = sum(@. exp(-(1e3 * limit_vec)^2 / 2predicted) / predicted^2) / sum(@. 1 / predicted^2)
     beyond >= _CAL_MAX_BEYOND &&
         push!(warnings, _limit_warning(max_sigma_dist, "k_scale and sigma_motion_nm can be off"))
-    signs = String[]
     scale = _scale_without_precise(median(reported_all[first_pairs]), free, reported_all, observed_all,
                                    shares_vec, leading_nm2, dx_nm, dy_nm, vx_nm2, vy_nm2, cxy_nm2, det_nm4)
-    isnan(scale) || push!(signs, "without the most precise localizations the fitted scale is " *
-                                 "$(round(scale, digits = 2)), not $(round(sqrt(free.B), digits = 2))")
-    off_line = _off_line(bins, free)
-    off_line >= _CAL_MAX_OFF_LINE && push!(signs, "bins $(round(Int, 100 * off_line))% off the line")
-    isempty(signs) ||
-        push!(warnings, "The scatter does not grow with the reported variance as fitted (" *
-              join(signs, "; ") * "), so k_scale and sigma_motion_nm can be off. On a sample that " *
-              "shakes, beads do this: remove them before frame connection. So do datasets whose " *
-              "uncertainties are wrong by different factors: connect them in separate calls")
+    isnan(scale) ||
+        push!(warnings, "The scatter does not grow with the reported variance as fitted (without the " *
+              "most precise localizations the fitted scale is $(round(scale, digits = 2)), not " *
+              "$(round(sqrt(free.B), digits = 2))), so k_scale and sigma_motion_nm can be off. On a " *
+              "sample that shakes, beads do this: remove them before frame connection. So can " *
+              "datasets whose uncertainties are wrong by different factors: connect them in " *
+              "separate calls")
 
     # Reported fit: the free two-parameter fit (A, B, errors, R², bins), so the line
     # A + B·x goes through the stored bins. Converted from nm² to μm².
