@@ -164,9 +164,9 @@ function main()
             theoretical_improvement, avg_locs_per_track)
 
     # =========================================================================
-    # 8. Comparison with ground truth (ideal frame connection)
+    # 7. Comparison with ground truth (ideal frame connection)
     # =========================================================================
-    println("\n8. Ground Truth Comparison")
+    println("\n7. Ground Truth Comparison")
     println("-" ^ 70)
 
     # Use original smld_noisy which has true track_id from simulation
