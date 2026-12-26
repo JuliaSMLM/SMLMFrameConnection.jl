@@ -57,10 +57,11 @@ down and `sigma_motion_nm` up: by about 1.5–2% and 1 nm at 1,000 pairs, 0.5% a
 - `A_sigma::Float64`: Standard error of A
 - `B_sigma::Float64`: Standard error of B
 - `r_squared::Float64`: Weighted R² of the bin means about the fitted line (a diagnostic; no rule uses it)
-- `mean_chi2::Float64`: Mean chi² (full pair covariance, uncalibrated CRLB) across all frame-to-frame pairs used
+- `mean_chi2::Float64`: Mean chi² (full pair covariance, uncalibrated CRLB) of all frame-to-frame pairs
+  collected, before the fit's cut
 - `n_pairs::Int`: Number of frame-to-frame pairs used in the final fit (kept by its chi² cut). On a
   fallback, the same count for the last fit attempted, or all pairs when there were fewer than 100
-- `n_tracks_used::Int`: Number of tracks contributing pairs
+- `n_tracks_used::Int`: Number of tracks with such pairs, before the cut
 - `n_tracks_filtered::Int`: Always 0 (the deprecated track filter is ignored)
 - `bin_centers::Vector{Float64}`: Bin centers (mean CRLB variance of the bin's pairs) for diagnostic plots.
   Bins hold about equal numbers of the free fit's pairs: at most 20 bins, of at least 10 pairs
@@ -69,7 +70,8 @@ down and `sigma_motion_nm` up: by about 1.5–2% and 1 nm at 1,000 pairs, 0.5% a
 - `frame_shifts::Dict{Int, Vector{NTuple{2,Float64}}}`: Per-dataset (dx,dy) shifts for jitter plots
 - `calibration_applied::Bool`: Whether calibration was actually applied (false on fallback)
 - `warning::String`: Why calibration fell back (too few pairs, reported uncertainties
-  that do not vary, or motion and CRLB scale not separable), or, on an applied calibration, that the fit did not converge;
+  that do not vary, or motion and CRLB scale not separable), or, on an applied calibration, that the fit did not converge
+  or that `max_sigma_dist` kept too many of the longest steps from being linked (raise it);
   and `frameconnect`'s own warning that linked localizations scatter more than their uncertainties
   allow (`uncertainty_scale` of 1.3 or more, see [`FrameConnectInfo`](@ref)). Empty if OK
 - `A_applied::Float64`: Intercept applied, in μm² (≥ 0): the free fit's, or a refit with a

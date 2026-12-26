@@ -173,12 +173,15 @@ function main()
     input_σ = mean([e.σ_x for e in smld_input.emitters])
     combined_σ = mean([e.σ_x for e in combined.emitters])
     avg_locs_per_track = info.n_input / info.n_tracks
-    theoretical_improvement = sqrt(avg_locs_per_track)
+    # The mean uncertainty of tracks of n equally precise localizations falls by the mean of 1/√n.
+    lengths = zeros(Int, info.n_tracks)
+    foreach(e -> lengths[e.track_id] += 1, info.connected.emitters)
+    theoretical_improvement = 1 / mean(1 ./ sqrt.(lengths))
 
     @printf("  Mean input σ:         %.1f nm\n", input_σ * 1000)
     @printf("  Mean combined σ:      %.1f nm\n", combined_σ * 1000)
     @printf("  Actual improvement:   %.2fx\n", input_σ / combined_σ)
-    @printf("  Theoretical (√N):     %.2fx (N=%.1f locs/track)\n",
+    @printf("  Expected (1/⟨1/√N⟩):  %.2fx (N=%.1f locs/track on average)\n",
             theoretical_improvement, avg_locs_per_track)
 
     # =========================================================================

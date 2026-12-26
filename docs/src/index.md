@@ -12,7 +12,7 @@ Frame-connection for 2D single molecule localization microscopy (SMLM) data: lin
     molecule that moves farther than a few times its precision between two frames is split
     into many short tracks, often one frame long: in a simulation of 40 molecules that
     diffuse at 0.15 μm²/s, seen in 100 frames at 50 frames per second with a precision of 4
-    to 10 nm, `frameconnect` returned about 2,200 tracks. A slower molecule stays in one
+    to 10 nm, `frameconnect` returned about 2,100 tracks. A slower molecule stays in one
     track, and its path is averaged into one position with an uncertainty far smaller than
     the path. Use a single-particle tracking program for such data.
 
@@ -88,11 +88,12 @@ track of one localization.
 
 ```julia
 frameconnect(smld;
-    n_density_neighbors = 2,   # Clusters for density estimation
+    n_density_neighbors = 2,   # Neighbors, at least, for the local density of blinks
     max_sigma_dist = 5.0,        # Distance threshold multiplier
     max_frame_gap = 5,        # Max frame gap for connections
     max_neighbors = 2,              # Nearest neighbors for preclustering
-    track_length = nothing      # Inclusive (min,max) locs-per-track filter; nothing disables
+    track_length = nothing,     # Inclusive (min,max) locs-per-track filter; nothing disables
+    calibration = nothing       # CalibrationConfig() corrects the reported uncertainties
 )
 ```
 
@@ -105,8 +106,9 @@ The links are decided by what the data show: how often a localization is followe
 linked localizations scatter compared with their `σ_x` and `σ_y`; and how many blinks start
 per area and frame. These are measured on the links and the links made again, a few times.
 The links therefore allow for uncertainties that are reported too small, up to 3 times, or a
-sample that shakes from frame to frame; `info.uncertainty_scale` says by how much. It is one
-number, the scatter of the typical localization. An emitter that stays on alone at its place,
+sample that shakes from frame to frame; `info.uncertainty_scale` says by how much. From about
+2.3 on the limit `max_sigma_dist = 5` splits blinks: raise it to 10 if the molecules stay in
+place. The scale is one number, the scatter of the typical localization. An emitter that stays on alone at its place,
 such as a bead, has its own, and counts as one link in that of the others. Where the sample
 shakes and few of the molecules are much brighter than the rest, add the shaking to all `σ_x`
 and `σ_y` first (`sqrt(σ^2 + shaking^2)`), or the bright ones are split. Connect datasets whose

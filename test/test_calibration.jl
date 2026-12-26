@@ -146,51 +146,90 @@ using Statistics
     end
 
     @testset "rounding of the intercept does not decide the calibration" begin
-        # Exact lines k²·x with no motion: A is 0 up to rounding, of either sign, and its
-        # error about 0. A test that refused a significantly negative intercept fell back on
-        # these: (1) 4x at 100-300 nm², first localizations at x = 0 (A = -1.1e-13 nm²);
-        # (2) 1.21x on a 0.2% range of 20 nm² (A = -7.5e-11 ± 8.7e-12 nm²); (3) 4x at
-        # 20-24 nm² with every track at x = 50 µm. A negative intercept is refit with A = 0,
-        # which gives the same k.
+        # Exact lines 4x with no motion: A is 0 up to rounding, of either sign. A test that
+        # refused a significantly negative intercept fell back on these: 100-300 nm², first
+        # localizations at x = 0 (A = -1.1e-13 nm²), and 20-24 nm² with every track at
+        # x = 50 µm, here also in Float32. A negative intercept is refit with A = 0, which
+        # gives the same k.
         g = SMLMFrameConnection._CAL_TRUNC_FACTOR
-        cases = ((k2 = 4.0, reps = (100.0, 200.0, 300.0), n = 100, dy = 1.0, x1 = 0.0),
-                 (k2 = 1.21, reps = 20.0 .* (1.0, 1.001, 1.002), n = 200, dy = 0.05, x1 = 0.0),
-                 (k2 = 4.0, reps = (20.0, 22.0, 24.0), n = 100, dy = 1.0, x1 = 50.0))
-        for c in cases
-            em = Emitter2DFit{Float64}[]
-            t = 0
-            for rep in c.reps, _ in 1:c.n
-                t += 1
+        function line(T, reps, n, x1)
+            em = Emitter2DFit{T}[]
+            for (t, rep) in enumerate(repeat(collect(reps); inner = n)), f in 1:2
                 σ = sqrt(rep / 2) * 1e-3
-                x = c.x1
-                push!(em, make_emitter(x, c.dy * t, 1; σ_pos = σ, track_id = t))
-                push!(em, make_emitter(x + sqrt(2g * c.k2 * rep) * 1e-3, c.dy * t, 2;
-                                       σ_pos = σ, track_id = t))
+                x = x1 + (f - 1) * sqrt(2g * 4 * rep) * 1e-3
+                push!(em, Emitter2DFit{T}(x, 0.05 * t, 1000, 10, σ, σ, 0, 30, 3, f, 1, t, 0))
             end
-            r = SMLMFrameConnection.analyze_calibration(make_test_smld(em; n_frames = 2),
-                                                        CalibrationConfig(clamp_k_to_one = false))
-            @test r.calibration_applied
-            @test r.k_scale ≈ sqrt(c.k2) rtol = 1e-6
+            return SMLMFrameConnection.analyze_calibration(make_test_smld(em; n_frames = 2),
+                                                           CalibrationConfig(clamp_k_to_one = false))
         end
-        # (4) Float32 emitters, 1.21x at 2000-2040 nm², tracks at x = 0 and at x = 10 µm:
-        # the same k either way (the refusing test fell back at 10 µm, A = -1.6 ± 0.4 nm²).
-        for x0 in (0.0f0, 10.0f0)
-            em = Emitter2DFit{Float32}[]
-            t = 0
-            for rep in (2000.0, 2020.0, 2040.0), _ in 1:100
-                t += 1
-                σ = Float32(sqrt(rep / 2) * 1e-3)
-                y = Float32(0.15t)
-                push!(em, Emitter2DFit{Float32}(x0, y, 1000f0, 10f0, σ, σ, 0f0, 30f0, 3f0,
-                                                1, 1, t, 0))
-                push!(em, Emitter2DFit{Float32}(x0 + Float32(sqrt(2g * 1.21rep) * 1e-3), y,
-                                                1000f0, 10f0, σ, σ, 0f0, 30f0, 3f0, 2, 1, t, 0))
-            end
-            r = SMLMFrameConnection.analyze_calibration(make_test_smld(em; n_frames = 2),
-                                                        CalibrationConfig(clamp_k_to_one = false))
+        for (r, tol) in ((line(Float64, (100.0, 200.0, 300.0), 100, 0.0), 1e-6),
+                         (line(Float64, (20.0, 22.0, 24.0), 2000, 50.0), 1e-6),
+                         (line(Float32, (200.0, 300.0, 400.0), 200, 10.0), 1e-3))
             @test r.calibration_applied
-            @test r.k_scale ≈ 1.1 rtol = 1e-4
+            @test r.k_scale ≈ 2 rtol = tol
         end
+        # A 0.2% range of precisions does not determine a slope, also if the points lie on a line.
+        @test !line(Float64, (20.0, 20.02, 20.04), 200, 0.0).calibration_applied
+    end
+
+    @testset "pairs that max_sigma_dist keeps apart" begin
+        # Precise localizations (1 to 4 nm) on a sample that shakes by 5 nm: with links up to 5
+        # times the errors the longest steps are missing, and k comes out at 1.5 for 1.
+        smld = calibration_fixture(k = 1.0, σ_motion = 0.005, photons = (1000.0, 20000.0))
+        cfg = CalibrationConfig(clamp_k_to_one = false)
+        _, info = @test_logs (:warn, r"k_scale and sigma_motion_nm can be off. If the molecules stay in place.*such as 10") match_mode = :any frameconnect(smld; calibration = cfg)
+        @test info.calibration.calibration_applied
+        @test occursin("larger max_sigma_dist, such as 10", info.calibration.warning)
+        # What the warning says helps, and there is no warning then, nor for the usual precision.
+        _, info = frameconnect(smld; calibration = cfg, max_sigma_dist = 10.0)
+        @test !occursin("max_sigma_dist", info.calibration.warning)
+        @test info.calibration.k_scale ≈ 1 atol = 0.3
+        @test info.calibration.sigma_motion_nm ≈ 5 atol = 0.3
+        smld = calibration_fixture(k = 1.3, σ_motion = 0.005)
+        _, info = frameconnect(smld; calibration = cfg)
+        @test info.calibration.calibration_applied && !occursin("max_sigma_dist", info.calibration.warning)
+    end
+
+    @testset "a few pairs do not make a slope significant" begin
+        # 100 pairs at one reported precision and 1 or 5 at another: the line goes through the
+        # few whatever they are, and the scatter about it said 1.5 ± 0.05.
+        for n in (1, 5)
+            rows = [(100.0, 100.0, 60), (100.0, 400.0, 40), (400.0, 670.0, n)]
+            r = SMLMFrameConnection.analyze_calibration(rows_smld(rows), CalibrationConfig())
+            @test !r.calibration_applied
+            @test startswith(r.warning, "Motion and CRLB scale not separable")
+        end
+        # Precise tracks of three frames, eight of them with one dim localization in the middle:
+        # its two pairs say the same thing twice. Weights 1 and 1, variances of the pairs 634, of
+        # the localization they share 625 nm².
+        psv = SMLMFrameConnection._pair_sum_var_model
+        @test psv([1.0, 1.0], [634.0, 634.0], [0.0, 625.0], [false, true]) ≈ 2 * 634^2 + 2 * 625^2
+        @test psv([1.0, 1.0], [2.0, 2.0], [0.0, 1.0], [false, false]) == 8
+    end
+
+    @testset "a pair at the edge of the cut is no failure to converge" begin
+        # In up to 1% of recordings of 200 to 1,000 pairs, pairs went in and out of the cut in
+        # turn, and the calibration, which was right, said that it did not converge.
+        cfg = CalibrationConfig(clamp_k_to_one = false)
+        for seed in 1:200
+            r = SMLMFrameConnection.analyze_calibration(
+                calibration_fixture(k = 1.3, σ_motion = 0.0, ntracks = 100, seed = seed), cfg)
+            @test !occursin("converge", r.warning)
+        end
+    end
+
+    @testset "track IDs that repeat in each dataset" begin
+        # The same tracks as two datasets with IDs of their own and with the same IDs. Sorted
+        # by frame alone, two datasets' tracks were mixed, and no pair was found.
+        one = calibration_fixture(k = 1.5, σ_motion = 0.0, ntracks = 400, nframes = 2)
+        em(shift) = [Emitter2DFit{Float64}(e.x, e.y, e.photons, e.bg, e.σ_x, e.σ_y, e.σ_xy, 1.0,
+                     1.0, e.frame, 1 + iseven(e.track_id), e.track_id + shift * isodd(e.track_id), 0)
+                     for e in one.emitters]
+        cfg = CalibrationConfig(clamp_k_to_one = false)
+        same, own = (SMLMFrameConnection.analyze_calibration(
+            make_test_smld(em(shift); n_frames = 2, n_datasets = 2), cfg) for shift in (1, 1000))
+        @test own.n_pairs > 380
+        @test same.k_scale ≈ own.k_scale && same.n_pairs == own.n_pairs
     end
 
     @testset "a few extreme reported precisions do not decide the calibration" begin
@@ -471,7 +510,8 @@ using Statistics
         # of A = 15, B = 1. The R² of the bin means used their unweighted mean.
         reported = repeat([10.0, 20.0, 30.0]; inner = 100)
         observed = repeat([1000.0, 1000.0, 1100.0]; inner = 100)
-        fit = SMLMFrameConnection._pair_wls(reported, observed, trues(300), falses(300), 15.0, 1.0)
+        fit = SMLMFrameConnection._pair_wls(reported, observed, trues(300), falses(300), reported,
+                                            15.0, 1.0)
         c, o = [10.0, 20.0, 30.0], [1000.0, 1000.0, 1100.0]
         w = 1 ./ (15 .+ c) .^ 2
         X = hcat(ones(3), c)
