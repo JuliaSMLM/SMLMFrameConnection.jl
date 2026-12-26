@@ -34,6 +34,11 @@ const _CAL_EQUAL_REL = 1e-12
 # result says so. In simulations with 2 to 7 nm of motion and precisions of 0.7 to 13 nm k was up
 # to 1.08 times too large below it and the motion term 3% too small; at 18%, 1.5 times and 14%.
 const _CAL_MAX_BEYOND = 0.05
+# From this distance of the bins from the fitted line on (rms, relative, what chance gives taken off)
+# the result says that the model does not hold. In simulations of a sample that shakes by 5 to 15 nm
+# a bead of 0.3 or 0.5 nm precision put them 6 to 18% off, with k 1.2 to 2.5 for 1 and nearly no
+# motion; without a bead, and with uncertainties 1 to 2.5 times too small, they were 0% off.
+const _CAL_MAX_OFF_LINE = 0.05
 # The bins reported for diagnostic plots: at most _CAL_MAX_BINS, of at least _CAL_BIN_PAIRS.
 const _CAL_MAX_BINS = 20
 const _CAL_BIN_PAIRS = 10
@@ -126,7 +131,7 @@ function _pair_wls(reported, observed, keep, shares, leading, A, B;
 end
 
 # The fitted pairs in bins of about equal numbers of pairs, in order of reported value, for
-# diagnostic plots; the fit does not use them. Equal values share a bin. Also the R² of the
+# diagnostic plots and `_off_line`; the fit does not use them. Equal values share a bin. Also the R² of the
 # bin means about the line A + B·x, each weighted by its pairs' predicted variances.
 function _calibration_bins(reported, observed, keep, A, B)
     order = sort(findall(keep); by = i -> reported[i])
@@ -156,6 +161,14 @@ function _with_warning(result::CalibrationResult, text::String)
     joined = isempty(result.warning) ? text : result.warning * "; " * text
     return CalibrationResult((f == :warning ? joined : getfield(result, f)
                               for f in fieldnames(CalibrationResult))...)
+end
+
+# How far the bins lie from the line of `fit`, relative, rms over the pairs. By chance a bin of n
+# pairs lies 1/√n off; that is taken off, and the result is 0 where chance can explain it.
+function _off_line(bins, fit)
+    off2 = @. bins.counts * (bins.observed / (fit.A + fit.B * bins.centers) - 1)^2
+    excess = sum(off2) - length(off2)
+    return excess >= 2 * length(off2) ? sqrt(excess / sum(bins.counts)) : 0.0
 end
 
 # Iterate cut, truncation-corrected fit, and weights from (A, B) to a fixed
@@ -219,7 +232,8 @@ standard errors. A determined fit whose bound binds (A < 0, or B < 1 with
 many times the sum of their mean σ are hardly linked. Where the applied fit puts 5% of the steps
 or more beyond it (weighted as in the fit), as on a sample that shakes by more than the reported
 uncertainties, `warning` says so and asks for a larger limit: the longest distances are not in the
-fit, so the motion term comes out too small, and `k_scale` too large or too small.
+fit, so the motion term comes out too small, and `k_scale` too large or too small. `warning` also
+says when the bins lie 5% or more off the fitted line, as where a few pairs of a bead decide it.
 
 Falls back gracefully (returns `calibration_applied=false`, with the reason in `warning`)
 if fewer than 100 such pairs are available, the reported precisions are one
@@ -411,6 +425,12 @@ function analyze_calibration(smld::BasicSMLD{T,E}, config::CalibrationConfig;
     beyond = sum(@. exp(-(1e3 * limit_vec)^2 / 2predicted) / predicted^2) / sum(@. 1 / predicted^2)
     beyond >= _CAL_MAX_BEYOND &&
         push!(warnings, _limit_warning(max_sigma_dist, "k_scale and sigma_motion_nm can be off"))
+    off_line = _off_line(bins, free)
+    off_line >= _CAL_MAX_OFF_LINE &&
+        push!(warnings, "The scatter does not grow with the reported variance as fitted (bins " *
+              "$(round(Int, 100 * off_line))% off the line), so k_scale and sigma_motion_nm can be " *
+              "off. A few very precise localizations, as of beads, on a sample that shakes do " *
+              "this: remove them before frame connection")
 
     # Reported fit: the free two-parameter fit (A, B, errors, R², bins), so the line
     # A + B·x goes through the stored bins. Converted from nm² to μm².

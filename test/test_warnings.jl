@@ -8,13 +8,13 @@ include("test_helpers.jl")
 include("simulated_blinks.jl")
 
 @testset "One warning for links and calibration" begin
-    # The sample shakes: one displacement per frame for all, `s` μm per axis. With a bead of 1 nm
-    # precision that is seen in every frame, if asked for.
-    function shaking(smld, s; bead = false)
+    # The sample shakes: one displacement per frame for all, `s` μm per axis. With a bead of
+    # precision `bead` that is seen in every frame, if it is not 0.
+    function shaking(smld, s; bead = 0.0)
         Random.seed!(7)
-        em = filter(e -> !bead || hypot(e.x - 1, e.y - 1) > 0.3, smld.emitters)
-        bead && append!(em, [Emitter2DFit{Float64}(1 + 0.001 * randn(), 1 + 0.001 * randn(), 2e4, 10.0,
-            0.001, 0.001, 0.0, 150.0, 3.0, f, 1, -1, 0) for f in 1:smld.n_frames])
+        em = filter(e -> bead == 0 || hypot(e.x - 1, e.y - 1) > 0.3, smld.emitters)
+        bead > 0 && append!(em, [Emitter2DFit{Float64}(1 + bead * randn(), 1 + bead * randn(), 2e4,
+            10.0, bead, bead, 0.0, 150.0, 3.0, f, 1, -1, 0) for f in 1:smld.n_frames])
         step = s .* randn(2, smld.n_frames)
         return BasicSMLD([Emitter2DFit{Float64}(e.x + step[1, e.frame], e.y + step[2, e.frame], e.photons,
             e.bg, e.σ_x, e.σ_y, e.σ_xy, 1.0, 1.0, e.frame, 1, e.track_id, 0) for e in em],
@@ -61,13 +61,20 @@ include("simulated_blinks.jl")
 
     @testset "a bead that decides the calibration" begin
         # Its pairs are few and weigh most: k was 1.7 for 1 and nothing said why.
-        text, info = message(shaking(short, 0.01; bead = true); on()...)
+        text, info = message(shaking(short, 0.01; bead = 0.001); on()...)
         @test info.calibration.k_scale > 1.3
-        @test occursin("k_scale and sigma_motion_nm can be off", text)
-        text, info = message(shaking(short, 0.01; bead = true); on(max_sigma_dist = 20.0)...)
+        @test occursin("max_sigma_dist = 5.0 allows are not linked, so k_scale", text)
+        text, info = message(shaking(short, 0.01; bead = 0.001); on(max_sigma_dist = 20.0)...)
         @test info.calibration.k_scale < 1.1
-        @test !occursin("max_sigma_dist", text)
+        @test !occursin("can be off", text)
         text, info = message(shaking(short, 0.01); on()...)
-        @test !occursin("max_sigma_dist", text)
+        @test !occursin("can be off", text)
+        # A bead so precise that its few linked steps fit a line without motion: the distance limit
+        # can look harmless, and the localizations of the blinks lie off the line.
+        for limit in (5.0, 10.0)
+            text, info = message(shaking(short, 0.0075; bead = limit == 5 ? 0.0005 : 0.0003); on(max_sigma_dist = limit)...)
+            @test info.calibration.k_scale > 1.3
+            @test occursin(r"bins \d+% off the line.*remove them before", text)
+        end
     end
 end
