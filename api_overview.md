@@ -1,6 +1,6 @@
 # SMLMFrameConnection API Overview
 
-Frame-connection for 2D SMLM data: linking localizations from the same fluorophore blinking event across consecutive frames into single, higher-precision localizations. Uses spatiotemporal LAP assignment to optimally connect temporally adjacent detections based on spatial proximity and estimated blinking kinetics.
+Frame-connection for 2D SMLM data: linking localizations from the same fluorophore blinking event across consecutive frames into single, higher-precision localizations. Uses spatiotemporal LAP assignment to optimally connect temporally adjacent detections based on their distance and on how often, how far apart and how densely localizations follow each other in the data.
 
 ## Main Functions
 
@@ -72,6 +72,8 @@ struct FrameConnectInfo{T} <: AbstractSMLMInfo
     algorithm::Symbol             # Algorithm used (:lap)
     n_preclusters::Int            # Number of preclusters formed
     calibration::Union{CalibrationResult, Nothing}  # Calibration diagnostics (nothing if disabled)
+    gap_probabilities::Vector{Float64}  # Share of localizations whose blink goes on 1, 2, … frames later
+    uncertainty_scale::Float64    # Scatter of linked localizations over the reported one (≥ 1)
 end
 ```
 
@@ -91,7 +93,7 @@ mutable struct ParamStruct
     k_bleach::Float64                # Rate: photobleaching (1/frame)
     p_miss::Float64                  # Probability of missing localization when on
     max_sigma_dist::Float64               # Preclustering threshold multiplier
-    max_frame_gap::Int                 # Max frame gap in preclusters
+    max_frame_gap::Int                 # Max frames to the next localization of a blink
     max_neighbors::Int                      # Max nearest-neighbors for preclustering
 end
 ```
@@ -130,8 +132,7 @@ the difference of consecutive localizations in a track, `Var(Δx) = A + B·(σ_x
 with `A = 2σ_motion²` and `B = k²`, and applies `Σ = σ_motion² I + k² Σ_CRLB` before the
 combination. `info.calibration::CalibrationResult` holds the applied `k_scale` and
 `sigma_motion_nm`, the free fit (`A`, `B`, errors, R², bins) for diagnostic plots, the
-applied `A_applied`/`B_applied`, and `warning`. A warning is logged when the fit
-looks like molecules that move, which frame connection does not handle. Pairs with a localization that reports
+applied `A_applied`/`B_applied`, and `warning`. Pairs with a localization that reports
 σ_x or σ_y above 0.1 µm (a failed fit) are left out.
 `CalibrationConfig` fields: `clamp_k_to_one = true`; `filter_high_chi2` and
 `chi2_filter_threshold` are deprecated and ignored.

@@ -4,7 +4,7 @@ CurrentModule = SMLMFrameConnection
 
 # SMLMFrameConnection
 
-Frame-connection for 2D single molecule localization microscopy (SMLM) data: linking localizations from the same fluorophore blinking event across consecutive frames into single, higher-precision localizations. Uses spatiotemporal LAP assignment to optimally connect temporally adjacent detections based on spatial proximity and estimated blinking kinetics. See [Schodt & Lidke 2021](https://doi.org/10.3389/fbinf.2021.724325).
+Frame-connection for 2D single molecule localization microscopy (SMLM) data: linking localizations from the same fluorophore blinking event across consecutive frames into single, higher-precision localizations. Uses spatiotemporal LAP assignment to optimally connect temporally adjacent detections based on spatial proximity and measured blinking. The assignment follows [Schodt & Lidke 2021](https://doi.org/10.3389/fbinf.2021.724325); the costs of the links are measured on the data instead of computed from fitted rates.
 
 !!! warning "Molecules must stay in place"
     Frame connection reads the localizations of one blink as repeated measurements of one
@@ -12,16 +12,15 @@ Frame-connection for 2D single molecule localization microscopy (SMLM) data: lin
     molecule that moves farther than a few times its precision between two frames is split
     into many short tracks, often one frame long: in a simulation of 40 molecules that
     diffuse at 0.15 μm²/s, seen in 100 frames at 50 frames per second with a precision of 4
-    to 10 nm, `frameconnect` returned about 2,700 tracks. A slower molecule stays in one
+    to 10 nm, `frameconnect` returned about 2,200 tracks. A slower molecule stays in one
     track, and its path is averaged into one position with an uncertainty far smaller than
     the path. Use a single-particle tracking program for such data.
 
-    With `calibration = CalibrationConfig()`, `frameconnect` logs a warning when the result
-    looks like moving molecules (see [`CalibrationResult`](@ref)). No warning does not mean
-    that the molecules stay in place. Slow molecules may not set it off, and there is none
-    when the calibration is off or could not be applied, which happens with fast molecules:
-    few of their localizations are linked at all. `info.calibration.calibration_applied`
-    tells whether it was applied, and `info.calibration.warning` why not.
+    `frameconnect` warns when linked localizations scatter 1.3 times or more what their
+    reported uncertainties allow (`info.uncertainty_scale`, 3 at most). Moving molecules do
+    that, and so do uncertainties that are too small, a sample that shakes and neighboring
+    molecules linked to each other. No warning does not mean that the molecules stay in place:
+    slow ones may not set it off, nor does it come with only a few links.
 
 ## Installation
 
@@ -72,8 +71,8 @@ track of one localization.
 ## Algorithm Overview
 
 1. **Preclustering**: Groups spatially and temporally adjacent localizations into candidate clusters
-2. **Parameter Estimation**: Estimates fluorophore blinking kinetics (`k_on`, `k_off`, `k_bleach`) and emitter density from the data
-3. **Frame Connection**: Uses Linear Assignment Problem (LAP) to optimally assign localizations to emitters based on spatial proximity and estimated photophysics
+2. **Rate Estimation**: Estimates fluorophore blinking kinetics (`k_on`, `k_off`, `k_bleach`) and emitter density from the data, for `info`
+3. **Linking**: Solves a linear assignment problem (LAP) for the best set of links, from the distances and frame gaps measured on the links themselves, in a few passes
 4. **Combination**: Combines connected localizations using MLE weighted mean for improved precision
 
 ## Outputs
@@ -99,7 +98,20 @@ frameconnect(smld;
 
 - `max_sigma_dist`: Higher values allow connections over larger distances
 - `max_frame_gap`: Increase for dyes with long dark states (dSTORM: 10-20)
-- `track_length`: `(2.0, Inf)` drops single-frame blinks; `(2.0, 50.0)` also drops over-long tracks (fiducials, sticky strands). Count dropped is reported in `info.n_filtered`
+- `track_length`: `(2.0, Inf)` drops single-frame blinks; `(2.0, 50.0)` also drops over-long tracks (fiducial beads, sticky strands). A bead that shakes by more than about 3 times its reported uncertainty comes out in many short tracks: remove such beads by their photon count before frame connection. Count dropped is reported in `info.n_filtered`
+
+The links are decided by what the data show: how often a localization is followed after 1, 2, …
+`max_frame_gap` frames, whether the molecule was missed or went dark in between; how far
+linked localizations scatter compared with their `σ_x` and `σ_y`; and how many blinks start
+per area and frame. These are measured on the links and the links made again, a few times.
+The links therefore allow for uncertainties that are reported too small, up to 3 times, or a
+sample that shakes from frame to frame; `info.uncertainty_scale` says by how much. It is one
+number, the scatter of the typical localization. An emitter that stays on alone at its place,
+such as a bead, has its own, and counts as one link in that of the others. Where the sample
+shakes and few of the molecules are much brighter than the rest, add the shaking to all `σ_x`
+and `σ_y` first (`sqrt(σ^2 + shaking^2)`), or the bright ones are split. Connect datasets whose
+uncertainties are wrong by different factors in separate calls. The
+uncertainties of the combined localizations are corrected only with `calibration`.
 
 ## API Reference
 

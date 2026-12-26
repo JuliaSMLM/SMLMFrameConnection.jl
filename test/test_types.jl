@@ -29,6 +29,11 @@ include("test_helpers.jl")
         @test info.algorithm == :lap
         @test info.n_preclusters == 3
         @test info.calibration === nothing
+        # The constructor of 0.3.5 has no place for the newer fields, with or without {T}.
+        @test info.gap_probabilities == Float64[] && info.uncertainty_scale == 1.0
+        old = FrameConnectInfo(smld, 10, 5, 5, 0, 0.1, 0.5, 0.01, 0.05, [1.0, 2.0], 1.5, :lap,
+                               3, nothing)
+        @test old isa FrameConnectInfo{Float64} && old.n_preclusters == 3
     end
 
     @testset "ParamStruct" begin

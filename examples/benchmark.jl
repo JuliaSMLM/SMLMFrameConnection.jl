@@ -99,10 +99,8 @@ function profile_stages(smld)
     clusterdata = SMLMFrameConnection.organizeclusters(smld_pre)
     k_on, k_off, k_bleach, p_miss, _ = SMLMFrameConnection.estimateparams(smld_pre, clusterdata)
     params.k_on = k_on; params.k_off = k_off; params.k_bleach = k_bleach; params.p_miss = p_miss
-    params.initial_density = SMLMFrameConnection.estimatedensities(smld_pre, clusterdata, params)
-    connectID_pre = [e.track_id for e in smld_pre.emitters]
     nframes = smld.n_frames
-    connectID = SMLMFrameConnection.connectlocalizations(connectID_pre, clusterdata, params, nframes)
+    connectID, _, _ = SMLMFrameConnection.linklocalizations(smld_pre, params, nframes)
     new_emitters = [SMLMData.Emitter2DFit{Float64}(
         e.x, e.y, e.photons, e.bg, e.σ_x, e.σ_y, e.σ_xy, e.σ_photons, e.σ_bg,
         e.frame, e.dataset, connectID[i], e.id
@@ -114,7 +112,7 @@ function profile_stages(smld)
         ("organizeclusters",     () -> SMLMFrameConnection.organizeclusters(smld_pre)),
         ("estimateparams",       () -> SMLMFrameConnection.estimateparams(smld_pre, clusterdata)),
         ("estimatedensities",    () -> SMLMFrameConnection.estimatedensities(smld_pre, clusterdata, params)),
-        ("connectlocalizations", () -> SMLMFrameConnection.connectlocalizations(connectID_pre, clusterdata, params, nframes)),
+        ("linklocalizations",    () -> SMLMFrameConnection.linklocalizations(smld_pre, params, nframes)),
         ("combinelocalizations", () -> combinelocalizations(smld_connected)),
     ]
 

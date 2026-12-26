@@ -23,6 +23,16 @@ Secondary output from `frameconnect()` containing track assignments and algorith
 - `algorithm::Symbol`: Algorithm used (`:lap`)
 - `n_preclusters::Int`: Number of preclusters formed
 - `calibration::Union{CalibrationResult, Nothing}`: Calibration diagnostics (nothing if disabled)
+- `gap_probabilities::Vector{Float64}`: Share of the localizations whose blink goes on 1, 2, …,
+                     `max_frame_gap` frames later, counted on the tracks in `connected` (no
+                     entries beyond the length of the recording)
+- `uncertainty_scale::Float64`: How many times larger than reported the scatter of linked
+                     localizations is, from 1 to 3, one number for the whole input. Links are
+                     decided with it, except those of an emitter that stays on alone at its
+                     place (a bead, a very long blink): it has its own scale and counts as one
+                     link here. It is the scatter of the typical localization: a few bright
+                     molecules on a shaking sample, or one of several datasets, can have
+                     another. The uncertainties in the output change only with `calibration`
 
 # Rate Parameter Interpretation
 
@@ -61,4 +71,16 @@ struct FrameConnectInfo{T} <: AbstractSMLMInfo
     algorithm::Symbol
     n_preclusters::Int
     calibration::Union{CalibrationResult, Nothing}
+    gap_probabilities::Vector{Float64}
+    uncertainty_scale::Float64
 end
+
+# The fields before 0.3.6.
+FrameConnectInfo(connected::BasicSMLD{T}, args::Vararg{Any,13}) where {T} =
+    FrameConnectInfo{T}(connected, args...)
+FrameConnectInfo{T}(connected, n_input, n_tracks, n_combined, n_filtered, k_on, k_off, k_bleach,
+                    p_miss, initial_density, elapsed_s, algorithm, n_preclusters,
+                    calibration) where {T} =
+    FrameConnectInfo{T}(connected, n_input, n_tracks, n_combined, n_filtered, k_on, k_off,
+                        k_bleach, p_miss, initial_density, elapsed_s, algorithm, n_preclusters,
+                        calibration, Float64[], 1.0)
